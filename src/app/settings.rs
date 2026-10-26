@@ -10,6 +10,7 @@ use cosmic::Element;
 use super::Island;
 use crate::config::{HomeCard, Outputs, Section};
 use crate::fl;
+use crate::island::font;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -212,7 +213,7 @@ impl Island {
             (MODE_NAMED, fl!("outputs-named")),
         ] {
             modes = modes.push(widget::radio(
-                widget::text::body(label),
+                font::body(label),
                 mode,
                 selected,
                 Message::OutputsMode,
@@ -258,10 +259,11 @@ impl Island {
                 .push(settings::item(
                     fl!("clock-format"),
                     widget::text_input("", config.clock_format.clone().unwrap_or_default())
+                        .font(font::default())
                         .on_input(Message::ClockFormat)
                         .width(Length::Fixed(180.0)),
                 ))
-                .push(widget::text::caption(fl!("clock-format-hint")))
+                .push(font::caption(fl!("clock-format-hint")))
                 .spacing(spacing.space_xxxs),
         );
 
@@ -299,7 +301,7 @@ impl Island {
                         fl!("solid-background"),
                         widget::toggler(config.solid_background).on_toggle(Message::SolidBackground),
                     ))
-                    .push(widget::text::caption(fl!("solid-background-hint")))
+                    .push(font::caption(fl!("solid-background-hint")))
                     .spacing(spacing.space_xxxs),
             )
             .add(
@@ -308,7 +310,7 @@ impl Island {
                         fl!("reduce-motion"),
                         widget::toggler(config.reduce_motion).on_toggle(Message::ReduceMotion),
                     ))
-                    .push(widget::text::caption(fl!("reduce-motion-hint")))
+                    .push(font::caption(fl!("reduce-motion-hint")))
                     .spacing(spacing.space_xxxs),
             );
 
@@ -329,11 +331,12 @@ impl Island {
                     .push(settings::item(
                         fl!("weather-place"),
                         widget::text_input(fl!("weather-place-placeholder"), self.weather_query.clone())
+                            .font(font::default())
                             .on_input(Message::WeatherQuery)
                             .on_submit(|_| Message::WeatherSearch)
                             .width(Length::Fixed(180.0)),
                     ))
-                    .push(widget::text::caption(place))
+                    .push(font::caption(place))
                     .spacing(spacing.space_xxxs),
             )
             .add(settings::item(
@@ -362,7 +365,7 @@ impl Island {
                     fl!("lyrics-enable"),
                     widget::toggler(config.lyrics).on_toggle(Message::Lyrics),
                 ))
-                .push(widget::text::caption(fl!("lyrics-privacy")))
+                .push(font::caption(fl!("lyrics-privacy")))
                 .spacing(spacing.space_xxxs),
         );
 
@@ -393,7 +396,7 @@ impl Island {
                     fl!("clipboard-history"),
                     widget::toggler(config.clipboard_history).on_toggle(Message::ClipboardHistory),
                 ))
-                .push(widget::text::caption(match &self.clipboard_error {
+                .push(font::caption(match &self.clipboard_error {
                     Some(_) => fl!("clipboard-unavailable"),
                     None => fl!("clipboard-hint"),
                 }))
@@ -406,12 +409,12 @@ impl Island {
                     fl!("google-tasks"),
                     widget::toggler(config.google_tasks).on_toggle(Message::GoogleTasks),
                 ))
-                .push(widget::text::caption(self.google_status()))
+                .push(font::caption(self.google_status()))
                 .push(settings::item(
                     fl!("google-calendar"),
                     widget::toggler(config.google_calendar).on_toggle(Message::GoogleCalendar),
                 ))
-                .push(widget::text::caption(self.calendar_status()))
+                .push(font::caption(self.calendar_status()))
                 .push(
                     widget::button::link(fl!("open-online-accounts"))
                         .padding(0)

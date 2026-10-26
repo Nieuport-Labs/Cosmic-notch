@@ -117,8 +117,6 @@ struct SurfaceState {
 const DRAG_SWELL: Size = Size::new(14.0, 8.0);
 /// How long a drag may be away from the island before it counts as having left.
 const DRAG_LEAVE_GRACE: Duration = Duration::from_millis(150);
-/// Push the island gets when it swallows a dropped file, in px/s.
-const DROP_PUSH: (f32, f32) = (-240.0, -160.0);
 /// How long the accent flash after a drop lasts.
 pub const DROP_FLASH: Duration = Duration::from_millis(700);
 
@@ -697,11 +695,10 @@ impl cosmic::Application for Island {
             Message::Dropped(id, clip) => {
                 let now = Instant::now();
                 if let Some(state) = self.surfaces.get_mut(&id) {
-                    // The island swallows the file: a short dip back to its size.
                     state.drag_over = false;
                     state.drag_generation += 1;
                     state.dropped_at = clip.is_some().then_some(now);
-                    state.anim.bounce(state.target(), DROP_PUSH, now);
+                    state.anim.go(state.target(), now);
                 }
                 if let Some((from, uri)) = self.internal_drag.take() {
                     // A file of one shelf dropped on another moves there.

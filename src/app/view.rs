@@ -16,6 +16,7 @@ use super::{Island, Message, Tab};
 use crate::fl;
 use crate::icons;
 use crate::island::fade::{fade, faded};
+use crate::island::font;
 use crate::island::geometry;
 use crate::island::measure::measure;
 use crate::modules::clock;
@@ -27,11 +28,11 @@ use crate::modules::shelf::{Clip, DragOut, Item};
 pub const EXPANDED_WIDTH: f32 = 640.0;
 /// The lyrics page: size of the cover, and of the lines of the song.
 const LYRICS_COVER: f32 = 130.0;
-const LYRICS_LINE: f32 = 40.0;
+const LYRICS_LINE: f32 = 46.0;
 const LYRICS_ROWS: usize = 3;
 const LYRICS_HEIGHT: f32 = LYRICS_LINE * LYRICS_ROWS as f32;
-const LYRICS_SMALL: f32 = 14.0;
-const LYRICS_LARGE: f32 = 25.0;
+const LYRICS_SMALL: f32 = 15.0;
+const LYRICS_LARGE: f32 = 28.0;
 /// How far a new tab slides in from.
 const TAB_SLIDE: f32 = 56.0;
 /// Size of a file's preview on the shelf; its name is no wider.
@@ -125,8 +126,8 @@ impl Island {
             if self.config.show_title {
                 now_playing = now_playing.push(
                     container(
-                        widget::text::body(media.label())
-                            .font(cosmic::font::semibold())
+                        font::body(media.label())
+                            .font(font::semibold())
                             .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
                     )
                     .max_width(self.config.title_max_width),
@@ -148,14 +149,14 @@ impl Island {
                             .size((height * 0.5).round() as u16),
                     )
                     .push(
-                        widget::text::body(crate::modules::weather::format_temperature(weather.temperature))
-                            .font(cosmic::font::semibold()),
+                        font::body(crate::modules::weather::format_temperature(weather.temperature))
+                            .font(font::semibold()),
                     )
                     .spacing(spacing.space_xxxs)
                     .align_y(Alignment::Center),
             );
         }
-        row.push(widget::text::body(self.clock_text()).font(cosmic::font::semibold())).into()
+        row.push(font::body(self.clock_text()).font(font::semibold())).into()
     }
 
     /// Album art, or a note icon on a plate when there is none.
@@ -216,43 +217,13 @@ impl Island {
         };
         let spacing = cosmic::theme::spacing();
 
-        if self.lyrics_page() {
-            // The lyrics get the room: the cover and the track on the left, the
-            // song on the right, running through the middle of the page.
-            let side = widget::Column::new()
-                .push(self.cover(LYRICS_COVER, false, opacity))
-                .push(
-                    widget::text::heading(media.title.clone())
-                        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2)))
-                        .width(Length::Fixed(LYRICS_COVER)),
-                )
-                .push(
-                    widget::text::caption(media.artists.clone())
-                        .class(cosmic::theme::Text::Custom(secondary_text))
-                        .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
-                        .width(Length::Fixed(LYRICS_COVER)),
-                )
-                .spacing(spacing.space_xxs);
-            return widget::Column::new()
-                .push(
-                    widget::Row::new()
-                        .push(side)
-                        .push(self.lyrics_panel(media))
-                        .spacing(spacing.space_m),
-                )
-                .push(self.progress(media))
-                .push(self.media_controls(media))
-                .spacing(spacing.space_s)
-                .into();
-        }
-
-        // Compact: the cover with the track beside it, and one row with the
-        // controls, the progress and the lyrics button.
+        // Both pages share the track's header and the controls row; the lyrics
+        // page puts the song beside the cover where the compact one has a snippet.
         const COVER: f32 = 96.0;
         let mut title_row = widget::Row::new()
             .push(
-                widget::text::title4(media.title.clone())
-                    .font(cosmic::font::bold())
+                font::title4(media.title.clone())
+                    .font(font::bold())
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
                     .width(Length::Fill),
             )
@@ -268,44 +239,56 @@ impl Island {
         {
             artist = format!("{artist} · {album}");
         }
-        let details = widget::Column::new()
-            .push(title_row)
-            .push(
-                widget::text::body(artist)
-                    .font(cosmic::font::semibold())
-                    .class(cosmic::theme::Text::Custom(secondary_text))
-                    .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
-            )
-            .push(widget::Space::new().height(Length::Fill))
-            .push(self.lyrics_snippet(media))
-            .spacing(spacing.space_xxxs)
-            .width(Length::Fill)
-            .height(Length::Fixed(COVER));
+        let artist = font::body(artist)
+            .font(font::semibold())
+            .class(cosmic::theme::Text::Custom(secondary_text))
+            .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+
+        let top: Element<'_, Message> = if self.lyrics_page() {
+            // The cover and the track on the left, the song on the right.
+            let side = widget::Column::new()
+                .push(self.cover(LYRICS_COVER, false, opacity))
+                .push(title_row)
+                .push(artist)
+                .spacing(spacing.space_xxxs)
+                .width(Length::Fixed(LYRICS_COVER));
+            widget::Row::new()
+                .push(side)
+                .push(self.lyrics_panel(media))
+                .spacing(spacing.space_m)
+                .into()
+        } else {
+            let details = widget::Column::new()
+                .push(title_row)
+                .push(artist)
+                .push(widget::Space::new().height(Length::Fill))
+                .push(self.lyrics_snippet(media))
+                .spacing(spacing.space_xxxs)
+                .width(Length::Fill)
+                .height(Length::Fixed(COVER));
+            widget::Row::new()
+                .push(self.cover(COVER, false, opacity))
+                .push(details)
+                .spacing(spacing.space_s)
+                .into()
+        };
 
         widget::Column::new()
-            .push(
-                widget::Row::new()
-                    .push(self.cover(COVER, false, opacity))
-                    .push(details)
-                    .spacing(spacing.space_s),
-            )
-            .push(self.compact_controls(media))
+            .push(top)
+            .push(self.media_controls(media))
             .spacing(spacing.space_xs)
             .into()
     }
 
     /// Previous, play and next, the progress, and the lyrics button, in one row.
-    fn compact_controls(&self, media: &MediaState) -> Element<'_, Message> {
+    fn media_controls(&self, media: &MediaState) -> Element<'_, Message> {
         let spacing = cosmic::theme::spacing();
-        let button = |icon: &'static str, command: Option<media::Command>| {
-            island_button_sized(icons::named(icon), false, command.map(Message::MediaCommand), 20)
-        };
         let mut row = widget::Row::new()
-            .push(button(
+            .push(media_button(
                 "media-skip-backward-symbolic",
                 media.can_go_previous.then_some(media::Command::Previous),
             ))
-            .push(button(
+            .push(media_button(
                 if media.status == Status::Playing {
                     "media-playback-pause-symbolic"
                 } else {
@@ -313,7 +296,7 @@ impl Island {
                 },
                 Some(media::Command::PlayPause),
             ))
-            .push(button(
+            .push(media_button(
                 "media-skip-forward-symbolic",
                 media.can_go_next.then_some(media::Command::Next),
             ))
@@ -327,55 +310,11 @@ impl Island {
                     self.lyrics_view,
                     Message::ToggleLyrics,
                 ),
-                widget::text::caption(fl!("lyrics")),
+                font::caption(fl!("lyrics")),
                 widget::tooltip::Position::Top,
             ));
         }
         row.into()
-    }
-
-    fn media_controls(&self, media: &MediaState) -> Element<'_, Message> {
-        let spacing = cosmic::theme::spacing();
-        // Balances the lyrics button on the right, so the controls stay centered.
-        let side = f32::from(spacing.space_xxs) * 2.0 + 20.0;
-        let lyrics: Element<'_, Message> = if self.config.lyrics {
-            widget::tooltip(
-                island_button(
-                    icons::named("audio-input-microphone-symbolic"),
-                    self.lyrics_view,
-                    Message::ToggleLyrics,
-                ),
-                widget::text::caption(fl!("lyrics")),
-                widget::tooltip::Position::Top,
-            )
-            .into()
-        } else {
-            widget::Space::new().width(Length::Fixed(side)).into()
-        };
-        widget::Row::new()
-            .push(widget::Space::new().width(Length::Fixed(side)))
-            .push(widget::Space::new().width(Length::Fill))
-            .push(control(
-                "media-skip-backward-symbolic",
-                media.can_go_previous.then_some(media::Command::Previous),
-            ))
-            .push(control(
-                if media.status == Status::Playing {
-                    "media-playback-pause-symbolic"
-                } else {
-                    "media-playback-start-symbolic"
-                },
-                Some(media::Command::PlayPause),
-            ))
-            .push(control(
-                "media-skip-forward-symbolic",
-                media.can_go_next.then_some(media::Command::Next),
-            ))
-            .push(widget::Space::new().width(Length::Fill))
-            .push(lyrics)
-            .spacing(spacing.space_m)
-            .align_y(Alignment::Center)
-            .into()
     }
 
     /// The line being sung and the next one, under the title; empty without synced lyrics.
@@ -398,14 +337,14 @@ impl Island {
         let mut column = widget::Column::new().spacing(spacing.space_xxxs);
         if let Some(now) = line(current) {
             column = column.push(
-                widget::text::heading(now)
+                font::heading(now)
                     .class(cosmic::theme::Text::Custom(accent_text))
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
             );
         }
         if let Some(next) = line(current + 1) {
             column = column.push(
-                widget::text::caption(next)
+                font::caption(next)
                     .class(cosmic::theme::Text::Custom(secondary_text))
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
             );
@@ -417,7 +356,7 @@ impl Island {
     fn lyrics_panel(&self, media: &MediaState) -> Element<'_, Message> {
         use crate::modules::lyrics::Lyrics;
         let note = |text: String| -> Element<'_, Message> {
-            container(widget::text::body(text).class(cosmic::theme::Text::Custom(secondary_text)))
+            container(font::body(text).class(cosmic::theme::Text::Custom(secondary_text)))
                 .width(Length::Fill)
                 .height(Length::Fixed(LYRICS_HEIGHT))
                 .align_y(Alignment::Center)
@@ -427,26 +366,13 @@ impl Island {
             None => note(fl!("lyrics-loading")),
             Some(Lyrics::NotFound) => note(fl!("lyrics-not-found")),
             Some(Lyrics::Instrumental) => note(fl!("lyrics-instrumental")),
-            Some(Lyrics::Plain(lines)) => widget::Column::new()
-                .push(
-                    widget::scrollable(widget::text::body(lines.join("\n")).width(Length::Fill))
-                        .height(Length::Fixed(LYRICS_HEIGHT)),
-                )
-                .push(self.lyrics_source())
-                .width(Length::Fill)
-                .into(),
-            Some(Lyrics::Synced(lines)) => widget::Column::new()
-                .push(self.synced_lyrics(lines, media))
-                .push(self.lyrics_source())
-                .width(Length::Fill)
-                .into(),
+            Some(Lyrics::Plain(lines)) => with_lyrics_source(
+                widget::scrollable(font::body(lines.join("\n")).width(Length::Fill))
+                    .height(Length::Fixed(LYRICS_HEIGHT))
+                    .into(),
+            ),
+            Some(Lyrics::Synced(lines)) => with_lyrics_source(self.synced_lyrics(lines, media)),
         }
-    }
-
-    fn lyrics_source(&self) -> Element<'_, Message> {
-        widget::text::caption(fl!("lyrics-source"))
-            .class(cosmic::theme::Text::Custom(secondary_text))
-            .into()
     }
 
     /// The song's lines in a column that keeps the line being sung in the
@@ -478,12 +404,12 @@ impl Island {
                     // Long lines get a smaller size rather than a second line.
                     let size = size * (28.0 / text.chars().count().max(1) as f32).clamp(0.72, 1.0);
                     let alpha = 0.4 + 0.6 * emphasis;
-                    let label = widget::text(text.to_owned())
+                    let label = font::text(text.to_owned())
                         .size(size)
                         .font(if emphasis > 0.5 {
-                            cosmic::font::semibold()
+                            font::semibold()
                         } else {
-                            cosmic::font::default()
+                            font::default()
                         })
                         .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
                         .class(cosmic::theme::Text::Color(faded(Color {
@@ -525,11 +451,11 @@ impl Island {
                     plate_style(theme, theme.cosmic().radius_xs())
                 }));
             return widget::Row::new()
-                .push(widget::text::caption(media::format_duration(
+                .push(font::caption(media::format_duration(
                     media.position_at(Instant::now()),
                 )))
                 .push(track)
-                .push(widget::text::caption("--:--"))
+                .push(font::caption("--:--"))
                 .spacing(spacing.space_xs)
                 .align_y(Alignment::Center)
                 .into();
@@ -552,9 +478,9 @@ impl Island {
         };
 
         widget::Row::new()
-            .push(widget::text::caption(media::format_duration(position)))
+            .push(font::caption(media::format_duration(position)))
             .push(container(bar).width(Length::Fill))
-            .push(widget::text::caption(format!(
+            .push(font::caption(format!(
                 "-{}",
                 media::format_duration(length.saturating_sub(position))
             )))
@@ -570,7 +496,7 @@ impl Island {
         let tab = |handle, tab: Tab, name: String| {
             widget::tooltip(
                 island_button(handle, self.tab == tab, Message::SelectTab(tab)),
-                widget::text::caption(name),
+                font::caption(name),
                 widget::tooltip::Position::Bottom,
             )
         };
@@ -589,7 +515,7 @@ impl Island {
         let header = header
             .push(widget::Space::new().width(Length::Fill))
             .push(self.shelf_actions())
-            .push(widget::text::body(self.clock_text()).font(cosmic::font::semibold()))
+            .push(font::body(self.clock_text()).font(font::semibold()))
             .push(tab(icons::named("emblem-system-symbolic"), Tab::Settings, fl!("settings")))
             .spacing(spacing.space_xxxs)
             .align_y(Alignment::Center);
@@ -630,19 +556,19 @@ impl Island {
         if self.tab == Tab::Shelf && !self.share_page {
             row = row.push(widget::tooltip(
                 island_button(icons::named("edit-paste-symbolic"), false, Message::Paste),
-                widget::text::caption(fl!("paste")),
+                font::caption(fl!("paste")),
                 widget::tooltip::Position::Bottom,
             ));
         }
         if self.tab == Tab::Shelf && !self.shelves.current().items.is_empty() && !self.share_page {
             row = row.push(widget::tooltip(
                 island_button(icons::send(), false, Message::OpenShare),
-                widget::text::caption(fl!("send")),
+                font::caption(fl!("send")),
                 widget::tooltip::Position::Bottom,
             ));
             row = row.push(widget::tooltip(
                 island_button(icons::trash(), false, Message::ShelfClear),
-                widget::text::caption(fl!("shelf-clear")),
+                font::caption(fl!("shelf-clear")),
                 widget::tooltip::Position::Bottom,
             ));
             row = row.push(widget::Space::new().width(Length::Fixed(f32::from(spacing.space_xs))));
@@ -664,7 +590,7 @@ impl Island {
 
         let header = widget::Row::new()
             .push(
-                widget::text::heading(calendar::month_title(month, self.language))
+                font::heading(calendar::month_title(month, self.language))
                     .class(cosmic::theme::Text::Custom(accent_text))
                     .width(Length::Fill),
             )
@@ -693,7 +619,7 @@ impl Island {
         let mut names = widget::Row::new().width(Length::Fill);
         for name in calendar::weekday_names(first_day, self.language) {
             names = names.push(cell(
-                widget::text::caption(name)
+                font::caption(name)
                     .class(cosmic::theme::Text::Custom(secondary_text))
                     .into(),
                 CELL * 0.6,
@@ -708,7 +634,7 @@ impl Island {
                     row = row.push(cell(widget::Space::new().into(), row_height));
                     continue;
                 };
-                let label = widget::text::body(date.day().to_string()).font(cosmic::font::semibold());
+                let label = font::body(date.day().to_string()).font(font::semibold());
                 let weekend =
                     matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun);
                 let selected = google && date == self.calendar.selected;
@@ -799,13 +725,13 @@ impl Island {
         } else {
             widget::Column::new()
                 .push(
-                    widget::text::heading(clock::format(&self.now, "%A", self.language))
+                    font::heading(clock::format(&self.now, "%A", self.language))
                         .class(cosmic::theme::Text::Custom(accent_text)),
                 )
-                .push(widget::text::title1(today.day().to_string()))
-                .push(widget::text::body(calendar::month_title(today, self.language)))
+                .push(font::title1(today.day().to_string()))
+                .push(font::body(calendar::month_title(today, self.language)))
                 .push(
-                    widget::text::caption(fl!("week", number = today.iso_week().week().to_string()))
+                    font::caption(fl!("week", number = today.iso_week().week().to_string()))
                         .class(cosmic::theme::Text::Custom(secondary_text)),
                 )
                 .spacing(spacing.space_xxxs)
@@ -835,7 +761,7 @@ impl Island {
             .push(
                 widget::Column::new()
                     .push(
-                        widget::text::heading(clock::format(
+                        font::heading(clock::format(
                             &day.and_hms_opt(12, 0, 0).unwrap_or_default().and_utc(),
                             "%A",
                             self.language,
@@ -844,9 +770,9 @@ impl Island {
                     )
                     .push(
                         widget::Row::new()
-                            .push(widget::text::title1(day.day().to_string()))
+                            .push(font::title1(day.day().to_string()))
                             .push(
-                                widget::text::caption(calendar::month_title(day, self.language))
+                                font::caption(calendar::month_title(day, self.language))
                                     .class(cosmic::theme::Text::Custom(secondary_text)),
                             )
                             .spacing(spacing.space_xxs)
@@ -864,6 +790,7 @@ impl Island {
         let body: Element<'_, Message> = if let Some(form) = &self.calendar.form {
             let time_input = |value: &str, on_input: fn(String) -> Message| {
                 widget::text_input("12:00", value.to_owned())
+                    .font(font::default())
                     .on_input(on_input)
                     .on_submit(|_| Message::EventSubmit)
                     .width(Length::Fixed(64.0))
@@ -871,6 +798,7 @@ impl Island {
             let mut column = widget::Column::new()
                 .push(
                     widget::text_input(fl!("event-title"), form.title.clone())
+                        .font(font::default())
                         .id(super::events::event_title_input_id())
                         .on_input(Message::EventTitle)
                         .on_submit(|_| Message::EventSubmit)
@@ -878,7 +806,7 @@ impl Island {
                 )
                 .push(
                     widget::Row::new()
-                        .push(widget::text::body(fl!("event-all-day")).width(Length::Fill))
+                        .push(font::body(fl!("event-all-day")).width(Length::Fill))
                         .push(widget::toggler(form.all_day).on_toggle(Message::EventAllDay))
                         .align_y(Alignment::Center),
                 )
@@ -886,9 +814,9 @@ impl Island {
             if !form.all_day {
                 column = column.push(
                     widget::Row::new()
-                        .push(widget::text::caption(fl!("event-from")))
+                        .push(font::caption(fl!("event-from")))
                         .push(time_input(&form.start, Message::EventStart))
-                        .push(widget::text::caption(fl!("event-to")))
+                        .push(font::caption(fl!("event-to")))
                         .push(time_input(&form.end, Message::EventEnd))
                         .spacing(spacing.space_xxs)
                         .align_y(Alignment::Center),
@@ -896,7 +824,7 @@ impl Island {
             }
             if let Some(error) = &form.error {
                 column = column.push(
-                    widget::text::caption(error.clone())
+                    font::caption(error.clone())
                         .class(cosmic::theme::Text::Custom(error_text)),
                 );
             }
@@ -904,9 +832,9 @@ impl Island {
                 .push(
                     widget::Row::new()
                         .push(widget::Space::new().width(Length::Fill))
-                        .push(widget::button::text(fl!("event-cancel")).on_press(Message::EventCancel))
+                        .push(form_button(fl!("event-cancel"), cosmic::theme::Button::Text).on_press(Message::EventCancel))
                         .push(
-                            widget::button::suggested(fl!("event-add"))
+                            form_button(fl!("event-add"), cosmic::theme::Button::Suggested)
                                 .on_press_maybe((!form.creating).then_some(Message::EventSubmit)),
                         )
                         .spacing(spacing.space_xxs),
@@ -914,14 +842,14 @@ impl Island {
                 // As tall as it needs, so the buttons are always there.
                 .into()
         } else if let Some(note) = self.calendar_note() {
-            container(widget::text::caption(note).class(cosmic::theme::Text::Custom(secondary_text)))
+            container(font::caption(note).class(cosmic::theme::Text::Custom(secondary_text)))
                 .height(Length::Fixed(LIST_HEIGHT))
                 .into()
         } else {
             let events = self.calendar.on(day);
             if events.is_empty() {
                 container(
-                    widget::text::body(fl!("events-none"))
+                    font::body(fl!("events-none"))
                         .class(cosmic::theme::Text::Custom(secondary_text)),
                 )
                 .height(Length::Fixed(LIST_HEIGHT))
@@ -952,16 +880,16 @@ impl Island {
                             .push(
                                 widget::Column::new()
                                     .push(
-                                        widget::text::body(if event.title.is_empty() {
+                                        font::body(if event.title.is_empty() {
                                             "—".to_owned()
                                         } else {
                                             event.title.clone()
                                         })
-                                        .font(cosmic::font::semibold())
+                                        .font(font::semibold())
                                         .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
                                     )
                                     .push(
-                                        widget::text::caption(when)
+                                        font::caption(when)
                                             .class(cosmic::theme::Text::Custom(secondary_text)),
                                     )
                                     .width(Length::Fill),
@@ -1007,7 +935,7 @@ impl Island {
                 widget::Column::new()
                     .push(widget::icon(icons::inbox()).size(32))
                     .push(
-                        widget::text::body(if receiving {
+                        font::body(if receiving {
                             fl!("shelf-drop-here")
                         } else {
                             fl!("shelf-empty")
@@ -1071,7 +999,7 @@ impl Island {
                 false,
                 Message::CloseShare,
             ))
-            .push(widget::text::heading(fl!(
+            .push(font::heading(fl!(
                 "send-shelf",
                 count = shelf.items.len(),
                 shelf = shelf.name.clone()
@@ -1107,9 +1035,9 @@ impl Island {
                 .push(widget::icon(icons::named(icon)).size(28))
                 .push(
                     widget::Column::new()
-                        .push(widget::text::body(name))
+                        .push(font::body(name))
                         .push(
-                            widget::text::caption(detail)
+                            font::caption(detail)
                                 .class(cosmic::theme::Text::Custom(secondary_text)),
                         )
                         .width(Length::Fill),
@@ -1122,7 +1050,7 @@ impl Island {
                 row = row.push(widget::indeterminate_circular().size(18.0));
             }
             if let Some(status) = status(key) {
-                row = row.push(widget::text::caption(status));
+                row = row.push(font::caption(status));
             }
             button::custom(row)
                 .padding([spacing.space_xxs, spacing.space_xs])
@@ -1176,7 +1104,7 @@ impl Island {
         let searching = widget::Row::new()
             .push(widget::indeterminate_circular().size(16.0))
             .push(
-                widget::text::caption(fl!("send-searching"))
+                font::caption(fl!("send-searching"))
                     .class(cosmic::theme::Text::Custom(secondary_text)),
             )
             .spacing(spacing.space_xxs)
@@ -1208,6 +1136,7 @@ impl Island {
             {
                 row = row.push(
                     widget::text_input("", name.clone())
+                        .font(font::default())
                         .id(super::shelf_name_input_id())
                         .on_input(Message::ShelfRenameInput)
                         .on_submit(|_| Message::ShelfRenameCommit)
@@ -1241,7 +1170,7 @@ impl Island {
                 name
             };
             let chip = widget::mouse_area(
-                button::custom(widget::text::body(label))
+                button::custom(font::body(label))
                     .padding([spacing.space_xxxs, spacing.space_xs])
                     .class(chip_class(selected))
                     .on_press(Message::ShelfSelect(index)),
@@ -1261,7 +1190,7 @@ impl Island {
             if selected && self.shelves.list.len() > 1 && !self.shelves.is_history(index) {
                 if self.confirm_delete == Some(index) {
                     row = row.push(
-                        button::custom(widget::text::body(fl!("delete-shelf-confirm")))
+                        button::custom(font::body(fl!("delete-shelf-confirm")))
                             .padding([spacing.space_xxxs, spacing.space_xs])
                             .class(cosmic::theme::Button::Destructive)
                             .on_press(Message::ShelfDelete(index)),
@@ -1277,7 +1206,7 @@ impl Island {
                             .padding(spacing.space_xxxs)
                             .class(button_class(false))
                             .on_press(Message::ShelfDelete(index)),
-                        widget::text::caption(fl!("delete-shelf")),
+                        font::caption(fl!("delete-shelf")),
                         widget::tooltip::Position::Bottom,
                     ));
                 }
@@ -1370,7 +1299,7 @@ impl Island {
     }
 
     pub(super) fn placeholder(&self, text: String) -> Element<'_, Message> {
-        container(widget::text::body(text).class(cosmic::theme::Text::Custom(secondary_text)))
+        container(font::body(text).class(cosmic::theme::Text::Custom(secondary_text)))
             .width(Length::Fill)
             .height(Length::Fixed(220.0))
             .align_x(Alignment::Center)
@@ -1399,7 +1328,7 @@ fn tile(preview: Preview, name: String, opacity: f32) -> Element<'static, ()> {
             .into(),
         Preview::Icon(handle) => widget::icon(handle).size(PREVIEW as u16).into(),
         Preview::Text(text) => container(
-            widget::text::caption(text)
+            font::caption(text)
                 .wrapping(Wrapping::WordOrGlyph)
                 .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(5))),
         )
@@ -1425,7 +1354,7 @@ fn tile(preview: Preview, name: String, opacity: f32) -> Element<'static, ()> {
     widget::Column::new()
         .push(preview)
         .push(
-            widget::text::caption(name)
+            font::caption(name)
                 // Break long names inside words too, so they never outgrow the preview.
                 .wrapping(Wrapping::WordOrGlyph)
                 .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(2)))
@@ -1480,8 +1409,33 @@ fn file_icon(item: &Item) -> icon::Handle {
     named.handle()
 }
 
-fn control(icon: &'static str, command: Option<media::Command>) -> Element<'static, Message> {
-    island_button_sized(icons::named(icon), false, command.map(Message::MediaCommand), 40)
+/// The lyrics with where they come from in their top right corner.
+fn with_lyrics_source(lyrics: Element<'_, Message>) -> Element<'_, Message> {
+    let source = container(
+        font::caption(fl!("lyrics-source"))
+            .class(cosmic::theme::Text::Custom(secondary_text)),
+    )
+    .width(Length::Fill)
+    .align_x(Alignment::End);
+    container(cosmic::iced::widget::stack![lyrics, source])
+        .width(Length::Fill)
+        .into()
+}
+
+/// A labelled button whose label is in the interface font.
+fn form_button(label: String, class: cosmic::theme::Button) -> button::Button<'static, Message> {
+    let spacing = cosmic::theme::spacing();
+    button::custom(font::body(label))
+        .padding([spacing.space_xxs, spacing.space_s])
+        .class(class)
+}
+
+/// A player button, the same on the media tab and the home page.
+pub(super) fn media_button(
+    icon: &'static str,
+    command: Option<media::Command>,
+) -> Element<'static, Message> {
+    island_button_sized(icons::named(icon), false, command.map(Message::MediaCommand), 20)
 }
 
 /// An icon button whose colors fade with the island's content.

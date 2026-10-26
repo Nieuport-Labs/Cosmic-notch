@@ -73,12 +73,12 @@ pub struct Spring {
 }
 
 impl Spring {
-    /// Opening, as in Boring Notch: barely overshoots.
+    /// Opening: quick, and without overshoot.
     pub const OPEN: Self = Self {
         response: 0.42,
-        damping: 0.8,
+        damping: 1.0,
     };
-    /// Closing, as in Boring Notch: no overshoot.
+    /// Closing: no overshoot.
     pub const CLOSE: Self = Self {
         response: 0.45,
         damping: 1.0,
@@ -152,26 +152,15 @@ impl SizeAnimation {
         };
     }
 
-    /// Springs back to `to` after a push with `velocity`: a short dip and return.
-    pub fn bounce(&mut self, to: Size, velocity: (f32, f32), now: Instant) {
-        if reduced_motion() {
-            *self = Self::settled(to);
-            return;
-        }
-        let (from, _) = self.state(now);
-        *self = Self {
-            from,
-            velocity,
-            to,
-            start: now,
-            spring: Spring::OPEN,
-        };
-    }
-
     fn state(&self, now: Instant) -> (Size, (f32, f32)) {
         let t = now.saturating_duration_since(self.start).as_secs_f32();
-        let (dw, vw) = self.spring.solve(self.from.width - self.to.width, self.velocity.0, t);
-        let (dh, vh) = self.spring.solve(self.from.height - self.to.height, self.velocity.1, t);
+        // Momentum kept from a retarget could still carry it past the target: stop there.
+        let solve = |d0: f32, v0: f32| match self.spring.solve(d0, v0, t) {
+            (d, _) if d * d0 < 0.0 => (0.0, 0.0),
+            moved => moved,
+        };
+        let (dw, vw) = solve(self.from.width - self.to.width, self.velocity.0);
+        let (dh, vh) = solve(self.from.height - self.to.height, self.velocity.1);
         (
             Size::new((self.to.width + dw).max(0.0), (self.to.height + dh).max(0.0)),
             (vw, vh),
@@ -204,7 +193,7 @@ pub fn content_transition(since: Instant, now: Instant) -> (f32, f32) {
     let t = (now.saturating_duration_since(since).as_secs_f32() / DURATION).clamp(0.0, 1.0);
     // Smooth ease-in-out, like SwiftUI's `.smooth`.
     let k = t * t * (3.0 - 2.0 * t);
-    (k, 0.8 + 0.2 * k)
+    (k, 0.94 + 0.06 * k)
 }
 
 /// Switching tabs: how far the new content still is from its place, as a
@@ -283,15 +272,14 @@ mod tests {
     }
 
     #[test]
-    fn opening_overshoots_barely() {
+    fn opening_never_overshoots() {
         let now = Instant::now();
         let mut anim = SizeAnimation::settled(Size::new(100.0, 32.0));
         anim.go(Size::new(500.0, 290.0), now);
         let peak = (1..400)
             .map(|i| anim.at(now + Duration::from_millis(i * 5)).width)
             .fold(0.0, f32::max);
-        // Damping 0.8 overshoots by about 1.5 % of the distance.
-        assert!(peak > 500.0 && peak < 515.0, "peak {peak}");
+        assert!(peak <= 500.0, "peak {peak}");
     }
 
     #[test]
@@ -319,7 +307,7 @@ mod tests {
     #[test]
     fn content_fades_and_scales_in() {
         let now = Instant::now();
-        assert_eq!(content_transition(now, now), (0.0, 0.8));
+        assert_eq!(content_transition(now, now), (0.0, 0.94));
         assert_eq!(content_transition(now, now + Duration::from_secs(1)), (1.0, 1.0));
     }
 }

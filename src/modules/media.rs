@@ -79,9 +79,21 @@ pub fn format_duration(d: Duration) -> String {
 static CONNECTION: OnceCell<Connection> = OnceCell::const_new();
 
 /// The island's session bus connection, shared by everything that calls out.
+/// Calls time out: a player that never answers (seen with a Flatpak player
+/// starting together with the session) would otherwise stall the watcher.
 pub async fn connection() -> zbus::Result<&'static Connection> {
-    CONNECTION.get_or_try_init(Connection::session).await
+    CONNECTION
+        .get_or_try_init(|| async {
+            zbus::connection::Builder::session()?
+                .method_timeout(Duration::from_secs(10))
+                .build()
+                .await
+        })
+        .await
 }
+
+/// Mirrors whichever player is active, so it would show every track twice.
+const PLAYERCTLD: &str = "org.mpris.MediaPlayer2.playerctld";
 
 /// Watches all players and yields the one to show whenever it changes.
 pub fn watch() -> impl Stream<Item = Option<MediaState>> {
@@ -123,6 +135,8 @@ async fn run(output: &mut mpsc::Sender<Option<MediaState>>) -> zbus::Result<()> 
 
     let mut resync = tokio::time::interval(Duration::from_secs(2));
     let mut last_sent: Option<Option<MediaState>> = None;
+    // A read that timed out is retried on the next tick.
+    let mut stale = false;
     loop {
         tokio::select! {
             Some(event) = changes.next() => match event? {
@@ -138,13 +152,19 @@ async fn run(output: &mut mpsc::Sender<Option<MediaState>>) -> zbus::Result<()> 
                 let playing = last_sent
                     .as_ref()
                     .is_some_and(|s| s.as_ref().is_some_and(|m| m.status == Status::Playing));
-                if !playing {
+                if !playing && !stale {
                     continue;
                 }
             }
         }
 
-        let state = current(&mut players).await;
+        let Ok(state) = tokio::time::timeout(Duration::from_secs(15), current(&mut players)).await
+        else {
+            tracing::warn!("MPRIS players did not answer in time");
+            stale = true;
+            continue;
+        };
+        stale = false;
         // Positions are extrapolated by the UI; resend only on real changes or drift.
         if last_sent.as_ref().is_none_or(|last| differs(last, &state)) {
             last_sent = Some(state.clone());
@@ -181,6 +201,9 @@ async fn track(
     changed: &tokio::sync::mpsc::UnboundedSender<()>,
     players: &mut HashMap<String, Tracked>,
 ) {
+    if name.as_str() == PLAYERCTLD {
+        return;
+    }
     let Ok(player) = Player::new(conn, name.clone()).await else {
         return;
     };

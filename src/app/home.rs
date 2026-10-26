@@ -9,11 +9,12 @@ use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::{self, container};
 use cosmic::Element;
 
-use super::view::{accent_text, button_class, plate_style, secondary_text};
+use super::view::{accent_text, media_button, plate_style, secondary_text};
 use super::{Island, Message};
 use crate::config::HomeCard;
 use crate::fl;
 use crate::island::fade::faded;
+use crate::island::font;
 use crate::modules::system::{self, Disk};
 
 const GRAPH_HEIGHT: f32 = 36.0;
@@ -38,7 +39,7 @@ impl Island {
             widget::Column::new()
                 .push(
                     widget::Row::new()
-                        .push(widget::text::title2(percent(monitor.cpu_now())).font(cosmic::font::bold()))
+                        .push(font::title2(percent(monitor.cpu_now())).font(font::bold()))
                         .push(secondary(match monitor.frequency {
                             Some(ghz) => system::format_ghz(ghz, locale),
                             None => fl!("cores", count = monitor.cores),
@@ -64,7 +65,7 @@ impl Island {
         // Network and weather take one line each, next to memory and disks.
         let line = |name: String, side: Element<'static, Message>| {
             widget::Row::new()
-                .push(widget::text::body(name).width(Length::Fill))
+                .push(font::body(name).width(Length::Fill))
                 .push(side)
                 .align_y(Alignment::Center)
         };
@@ -96,10 +97,10 @@ impl Island {
                     .push(
                         widget::Row::new()
                             .push(
-                                widget::text::title2(
+                                font::title2(
                                     monitor.gpu_busy.back().map_or_else(|| "– %".to_owned(), |b| percent(*b)),
                                 )
-                                .font(cosmic::font::bold()),
+                                .font(font::bold()),
                             )
                             .push(secondary(detail))
                             .spacing(spacing.space_xs)
@@ -118,7 +119,7 @@ impl Island {
             widget::Column::new()
                 .push(
                     widget::Row::new()
-                        .push(widget::text::body(name).width(Length::Fill))
+                        .push(font::body(name).width(Length::Fill))
                         .push(secondary(detail))
                         .align_y(Alignment::Center),
                 )
@@ -216,8 +217,8 @@ impl Island {
         // The date is in the island's header already.
         let mut row = widget::Row::new()
             .push(
-                widget::text::title3(title)
-                    .font(cosmic::font::bold())
+                font::title3(title)
+                    .font(font::bold())
                     .width(Length::Fill),
             )
             .align_y(Alignment::Center);
@@ -228,8 +229,8 @@ impl Island {
                 widget::Row::new()
                     .push(widget::icon(crate::icons::named(weather::icon(w.code, w.day))).size(20))
                     .push(
-                        widget::text::heading(weather::format_temperature(w.temperature))
-                            .font(cosmic::font::bold()),
+                        font::heading(weather::format_temperature(w.temperature))
+                            .font(font::bold()),
                     )
                     .push(secondary(format!(
                         "{} · {} / {}",
@@ -248,8 +249,8 @@ impl Island {
                     widget::Row::new()
                         .push(widget::icon(crate::icons::calendar()).size(16))
                         .push(
-                            widget::text::body(text)
-                                .font(cosmic::font::semibold())
+                            font::body(text)
+                                .font(font::semibold())
                                 .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1))),
                         )
                         .spacing(spacing.space_xxs)
@@ -323,7 +324,7 @@ impl Island {
         let spacing = cosmic::theme::spacing();
         let mut title = widget::Row::new()
             .push(
-                widget::text::heading(media.title.clone())
+                font::heading(media.title.clone())
                     .ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)))
                     .width(Length::Fill),
             )
@@ -333,24 +334,21 @@ impl Island {
             title = title.push(self.bars(14.0));
         }
         let controls = widget::Row::new()
-            .push(control(
+            .push(media_button(
                 "media-skip-backward-symbolic",
                 media.can_go_previous.then_some(Command::Previous),
-                20,
             ))
-            .push(control(
+            .push(media_button(
                 if media.status == Status::Playing {
                     "media-playback-pause-symbolic"
                 } else {
                     "media-playback-start-symbolic"
                 },
                 Some(Command::PlayPause),
-                20,
             ))
-            .push(control(
+            .push(media_button(
                 "media-skip-forward-symbolic",
                 media.can_go_next.then_some(Command::Next),
-                20,
             ))
             .spacing(spacing.space_xxs)
             .align_y(Alignment::Center);
@@ -388,19 +386,6 @@ impl Island {
     }
 }
 
-/// A compact player button; the media tab's are too wide for the card.
-fn control(
-    icon: &'static str,
-    command: Option<crate::modules::media::Command>,
-    size: u16,
-) -> Element<'static, Message> {
-    widget::button::custom(widget::icon(crate::icons::named(icon)).size(size))
-        .padding(6)
-        .class(button_class(false))
-        .on_press_maybe(command.map(Message::MediaCommand))
-        .into()
-}
-
 /// A part of the second row, without a plate.
 fn small_card(body: Element<'_, Message>) -> Element<'_, Message> {
     container(body).width(Length::Fill).into()
@@ -436,7 +421,7 @@ fn progress_line(share: f32) -> Element<'static, Message> {
 }
 
 fn secondary(text: String) -> widget::Text<'static, cosmic::Theme> {
-    widget::text::caption(text).font(cosmic::font::semibold()).class(cosmic::theme::Text::Custom(secondary_text))
+    font::caption(text).font(font::semibold()).class(cosmic::theme::Text::Custom(secondary_text))
 }
 
 fn percent(share: f32) -> String {
@@ -455,7 +440,7 @@ fn card<'a>(
         .push(
             widget::Row::new()
                 .push(
-                    widget::text::heading(title)
+                    font::heading(title)
                         .class(cosmic::theme::Text::Custom(accent_text))
                         .width(Length::Fill),
                 )

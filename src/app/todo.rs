@@ -14,6 +14,7 @@ use super::{Island, Message};
 use crate::fl;
 use crate::icons;
 use crate::island::fade::{fade, faded};
+use crate::island::font;
 
 /// Ticking a task off: the box pops, a line strikes the text through, then
 /// the task slides away and the list closes up. The task is removed after it.
@@ -45,6 +46,7 @@ impl Island {
         let input = widget::Row::new()
             .push(
                 widget::text_input(fl!("task-new"), self.todo_input.clone())
+                    .font(font::default())
                     .id(new_task_input_id())
                     .on_input(Message::TodoInput)
                     .on_submit(|_| Message::TodoAdd)
@@ -78,13 +80,14 @@ impl Island {
 
             let text: Element<'_, Message> = match &self.todo_editing {
                 Some((editing, text)) if *editing == id => widget::text_input("", text.clone())
+                    .font(font::default())
                     .id(edit_task_input_id())
                     .on_input(Message::TodoEditInput)
                     .on_submit(|_| Message::TodoEditCommit)
                     .width(Length::Fill)
                     .into(),
                 _ => {
-                    let mut label = widget::text::body(todo.text.clone())
+                    let mut label = font::body(todo.text.clone())
                         .wrapping(Wrapping::None)
                         .width(Length::Fill);
                     if todo.done {
@@ -155,7 +158,7 @@ impl Island {
         if self.config.google_tasks {
             status = format!("{status} · {}", self.google_status());
         }
-        let footer = widget::text::caption(status)
+        let footer = font::caption(status)
             .class(cosmic::theme::Text::Custom(secondary_text))
             .wrapping(Wrapping::None);
 
