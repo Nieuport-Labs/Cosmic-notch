@@ -16,6 +16,10 @@ pub enum Section {
     Shelf,
     Calendar,
     Tasks,
+    /// The phone connected through KDE Connect; only there while one is.
+    Phone,
+    /// Stopwatch, timer and alarms.
+    Timer,
 }
 
 /// Which outputs show an island.
@@ -34,32 +38,37 @@ pub enum Outputs {
 /// Cards of the home page that the user can hide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HomeCard {
+    /// No longer a card (the greeting has a switch of its own); kept so older
+    /// configs that hide it still read.
     Greeting,
     Cpu,
     Gpu,
     Network,
     Player,
     Storage,
+    Phone,
 }
 
 impl HomeCard {
     pub const ALL: [HomeCard; 6] = [
-        HomeCard::Greeting,
         HomeCard::Cpu,
         HomeCard::Gpu,
         HomeCard::Network,
         HomeCard::Player,
         HomeCard::Storage,
+        HomeCard::Phone,
     ];
 }
 
 impl Section {
-    pub const ALL: [Section; 5] = [
+    pub const ALL: [Section; 7] = [
         Section::Home,
         Section::Media,
         Section::Shelf,
         Section::Calendar,
         Section::Tasks,
+        Section::Phone,
+        Section::Timer,
     ];
 }
 
@@ -82,8 +91,14 @@ pub struct IslandConfig {
     pub lyrics: bool,
     /// Sections left out of the expanded island; at least one always stays.
     pub hidden_sections: Vec<Section>,
+    /// Order of the sections' tabs; sections missing here follow in their usual order.
+    pub section_order: Vec<Section>,
     /// Cards left out of the home page.
     pub hidden_cards: Vec<HomeCard>,
+    /// A greeting by the time of day at the top of the home page.
+    pub greeting: bool,
+    /// The next event of Google Calendar at the top of the home page.
+    pub next_event: bool,
     /// Keep the tasks in step with Google Tasks, through GNOME Online Accounts.
     pub google_tasks: bool,
     /// Show and add events of Google Calendar, through GNOME Online Accounts.
@@ -101,6 +116,11 @@ pub struct IslandConfig {
     pub weather_place: Option<crate::modules::weather::Place>,
     /// The weather also in the compact island, next to the time.
     pub weather_compact: bool,
+    /// Notifications from the phone drop down from the compact island.
+    pub phone_notifications: bool,
+    /// A running timer or stopwatch shows in a taller compact island, with its
+    /// buttons, instead of only its time next to the clock.
+    pub timer_popup: bool,
 }
 
 impl IslandConfig {
@@ -110,6 +130,17 @@ impl IslandConfig {
 
     pub fn shows_card(&self, card: HomeCard) -> bool {
         !self.hidden_cards.contains(&card)
+    }
+
+    /// All sections in the user's order.
+    pub fn ordered_sections(&self) -> Vec<Section> {
+        let mut order: Vec<Section> = Vec::with_capacity(Section::ALL.len());
+        for section in self.section_order.iter().chain(Section::ALL.iter()) {
+            if !order.contains(section) {
+                order.push(*section);
+            }
+        }
+        order
     }
 }
 
@@ -127,7 +158,10 @@ impl Default for IslandConfig {
             // Sends what plays to a third party: only when the user asks for it.
             lyrics: false,
             hidden_sections: Vec::new(),
+            section_order: Vec::new(),
             hidden_cards: Vec::new(),
+            greeting: false,
+            next_event: false,
             google_tasks: false,
             google_calendar: false,
             clipboard_history: false,
@@ -138,6 +172,8 @@ impl Default for IslandConfig {
             weather: false,
             weather_place: None,
             weather_compact: true,
+            phone_notifications: true,
+            timer_popup: false,
         }
     }
 }

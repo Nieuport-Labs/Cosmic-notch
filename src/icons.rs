@@ -48,3 +48,23 @@ pub fn house() -> Handle {
 pub fn tasks() -> Handle {
     bundled(include_bytes!("../res/icons/list-todo-symbolic.svg"))
 }
+
+pub fn timer() -> Handle {
+    bundled(include_bytes!("../res/icons/timer-symbolic.svg"))
+}
+
+pub fn stopwatch() -> Handle {
+    bundled(include_bytes!("../res/icons/stopwatch-symbolic.svg"))
+}
+
+pub fn alarm() -> Handle {
+    bundled(include_bytes!("../res/icons/alarm-clock-symbolic.svg"))
+}
+
+pub fn smartphone() -> Handle {
+    bundled(include_bytes!("../res/icons/smartphone-symbolic.svg"))
+}
+
+pub fn bolt() -> Handle {
+    bundled(include_bytes!("../res/icons/zap-symbolic.svg"))
+}

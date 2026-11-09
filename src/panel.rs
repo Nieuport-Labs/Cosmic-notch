@@ -2,7 +2,7 @@
 
 //! Where the top panel is, so the compact island sits inside it.
 
-use cosmic::applet::cosmic_panel_config::{CosmicPanelOuput, PanelAnchor, PanelSize};
+use cosmic::applet::cosmic_panel_config::{AutoHide, CosmicPanelOuput, PanelAnchor, PanelSize};
 use cosmic::cosmic_config::{self, CosmicConfigEntry, cosmic_config_derive::CosmicConfigEntry};
 
 pub const PANEL_CONFIG_ID: &str = "com.system76.CosmicPanel.Panel";
@@ -21,6 +21,8 @@ pub struct PanelKeys {
     pub size: PanelSize,
     pub padding: u32,
     pub output: CosmicPanelOuput,
+    pub autohide: AutoHide,
+    pub keep_style_on_maximize: bool,
 }
 
 impl Default for PanelKeys {
@@ -32,6 +34,8 @@ impl Default for PanelKeys {
             size: PanelSize::S,
             padding: 0,
             output: CosmicPanelOuput::All,
+            autohide: AutoHide::Never,
+            keep_style_on_maximize: false,
         }
     }
 }
@@ -46,6 +50,9 @@ impl PanelKeys {
 pub struct PanelGeometry {
     /// Distance from the top of the output to the top of the island.
     pub top: u32,
+    /// The same where a maximized window is in front: the panel then drops
+    /// its gap to the edge (as cosmic-panel's `maximize` does).
+    pub top_maximized: u32,
     /// Height of the compact island.
     pub compact_height: u32,
     /// Outputs the panel is shown on.
@@ -62,6 +69,7 @@ impl PanelGeometry {
             // No top panel: hang the island from the top edge of the output.
             return Self {
                 top: INSET,
+                top_maximized: INSET,
                 compact_height: 32,
                 output: keys.output.clone(),
             };
@@ -73,8 +81,12 @@ impl PanelGeometry {
         };
         let thickness = keys.size.get_applet_icon_size_with_padding(true) + 2 * keys.padding;
         let compact_height = thickness.saturating_sub(2 * INSET).max(20);
+        let inside = thickness.saturating_sub(compact_height) / 2;
+        // An autohiding panel, or one told to, keeps its style over maximized windows.
+        let keeps_style = keys.keep_style_on_maximize || !matches!(keys.autohide, AutoHide::Never);
         Self {
-            top: gap + thickness.saturating_sub(compact_height) / 2,
+            top: gap + inside,
+            top_maximized: if keeps_style { gap + inside } else { inside },
             compact_height,
             output: keys.output.clone(),
         }
@@ -95,6 +107,19 @@ mod tests {
         // S panel: 20 px icon + 2 × 10 px padding = 40 px, island inset by 4 px.
         assert_eq!(g.compact_height, 32);
         assert_eq!(g.top, 8);
+        // Over a maximized window the panel touches the edge, and the island moves up with it.
+        assert_eq!(g.top_maximized, 4);
+    }
+
+    #[test]
+    fn panel_keeping_its_style_keeps_the_gap() {
+        let g = PanelGeometry::from_keys(&PanelKeys {
+            anchor_gap: true,
+            margin: 4,
+            keep_style_on_maximize: true,
+            ..PanelKeys::default()
+        });
+        assert_eq!(g.top_maximized, g.top);
     }
 
     #[test]

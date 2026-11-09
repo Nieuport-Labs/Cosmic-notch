@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0 – 2026-11-09
+
+- Phone through KDE Connect or COSMIC Connect: a tab with its battery, ring, clipboard, files and
+  latest notifications; a card on the right of the home page; its notifications drop down from the
+  compact island.
+- Sending to devices of COSMIC Connect, not only KDE Connect.
+- A timer tab: stopwatch with laps, timer with presets, alarms on chosen days. Running, it shows
+  next to the clock or, as set, below the compact island with its buttons; it rings when the time
+  is up.
+- Home page: the greeting and the next event have switches of their own, both off by default.
+- The island stays in the middle of the panel when a maximized window takes the panel's gap
+  away (#4).
+- The order of the tabs can be set; tabs that do not fit go behind a "…" button, and the mouse
+  wheel over the tabs goes through them.
+- The island opens on the first tab of that order (#5).
+- Album covers from mpv (embedded in the file) and, in the Flatpak, from Chromium-based browsers
+  (#5).
+- The progress bar no longer vanishes when a browser resends a track without its length, and its
+  empty part is easier to see (#5).
+- Hover works again with newer COSMIC: the island notices the pointer leaving and coming back, and
+  one opened with a click closes after the collapse delay when the pointer leaves (#6).
+
 ## 0.2.0 – 2026-10-24
 
 - Weather from Open-Meteo for a city you pick (off by default): next to the time and on the home

@@ -24,6 +24,8 @@ use crate::modules::lyrics;
 use crate::modules::media::{self, MediaState, Status};
 use crate::modules::shelf::{Clip, DragOut, Item};
 
+/// The narrowest the compact island gets while something hangs below it.
+const DROP_DOWN_WIDTH: f32 = 300.0;
 /// Width of the expanded island's content, from the design.
 pub const EXPANDED_WIDTH: f32 = 640.0;
 /// The lyrics page: size of the cover, and of the lines of the song.
@@ -72,7 +74,7 @@ impl Island {
         let content = if expanded {
             self.expanded_view(id, opacity)
         } else {
-            self.compact_view(self.panel.compact_height as f32, opacity)
+            self.compact_content(self.panel.compact_height as f32, opacity)
         };
         let content = fade(content, opacity, scale);
 
@@ -108,13 +110,52 @@ impl Island {
             .into()
     }
 
-    fn compact_view(&self, height: f32, opacity: f32) -> Element<'_, Message> {
+    /// The compact island, and what hangs below it: what rings, a notification
+    /// from the phone, or a running timer shown large.
+    fn compact_content(&self, height: f32, opacity: f32) -> Element<'_, Message> {
+        let below = if self.timers.ringing.is_some() {
+            self.timer_drop_down()
+        } else {
+            self.banner_view().or_else(|| self.timer_drop_down())
+        };
+        let Some(below) = below else {
+            return self.compact_view(height, opacity, false);
+        };
+        // As wide as the compact island was before (so all of it fits), and
+        // its line spread to the sides above what hangs below.
+        let spacing = cosmic::theme::spacing();
+        let width = DROP_DOWN_WIDTH.max(self.compact_width as f32);
+        // The time alone stays in the middle; with more beside it, it goes left and the rest right.
+        let spread = self.media.is_some() || (self.config.weather_compact && self.shown_weather().is_some());
+        widget::Column::new()
+            .push(self.compact_view(height, opacity, spread))
+            .push(
+                container(below)
+                    .width(Length::Fill)
+                    .padding([0, spacing.space_s, spacing.space_xs, spacing.space_s]),
+            )
+            .width(Length::Fixed(width))
+            .align_x(Alignment::Center)
+            .into()
+    }
+
+    /// The compact island's line; `spread` puts the time on the left and what
+    /// plays and the weather on the right, for a wider island.
+    fn compact_view(&self, height: f32, opacity: f32, spread: bool) -> Element<'_, Message> {
         let spacing = cosmic::theme::spacing();
         let mut row = widget::Row::new()
             .align_y(Alignment::Center)
             .spacing(spacing.space_xs)
             .padding([0, spacing.space_xxs])
             .height(Length::Fixed(height));
+        if spread {
+            // The time leads on the left, the rest keeps to the right.
+            row = row
+                .width(Length::Fill)
+                .padding([0, spacing.space_s])
+                .push(font::body(self.clock_text()).font(font::semibold()))
+                .push(widget::Space::new().width(Length::Fill));
+        }
 
         if let Some(media) = &self.media {
             let mut now_playing = widget::Row::new()
@@ -155,6 +196,12 @@ impl Island {
                     .spacing(spacing.space_xxxs)
                     .align_y(Alignment::Center),
             );
+        }
+        if let Some(timer) = self.timer_inline(height) {
+            row = row.push(timer);
+        }
+        if spread {
+            return row.into();
         }
         row.push(font::body(self.clock_text()).font(font::semibold())).into()
     }
@@ -448,7 +495,7 @@ impl Island {
                 .width(Length::Fill)
                 .height(Length::Fixed(4.0))
                 .class(cosmic::theme::Container::custom(|theme| {
-                    plate_style(theme, theme.cosmic().radius_xs())
+                    rail_style(theme, theme.cosmic().radius_xs())
                 }));
             return widget::Row::new()
                 .push(font::caption(media::format_duration(
@@ -474,7 +521,8 @@ impl Island {
                 .class(slider_class())
                 .into()
         } else {
-            widget::determinate_linear(position_s / length_s.max(1.0)).into()
+            // COSMIC's progress bar does not fade with the island and can vanish on it.
+            super::home::progress_line(position_s / length_s.max(1.0))
         };
 
         widget::Row::new()
@@ -501,18 +549,24 @@ impl Island {
             )
         };
 
-        let mut header = widget::Row::new();
-        for section in Tab::SECTIONS.into_iter().filter(|t| self.shows(*t)) {
-            let (icon, name) = match section {
-                Tab::Home => (icons::house(), fl!("tab-home")),
-                Tab::Media => (icons::named("audio-volume-high-symbolic"), fl!("section-media")),
-                Tab::Shelf => (icons::inbox(), fl!("section-shelf")),
-                Tab::Calendar => (icons::calendar(), fl!("section-calendar")),
-                _ => (icons::tasks(), fl!("section-tasks")),
-            };
-            header = header.push(tab(icon, section, name));
+        let width = self.expanded_width();
+        let (shown, overflow) = self.header_tabs(width);
+        let mut tabs = widget::Row::new().spacing(spacing.space_xxxs);
+        for section in shown {
+            let (icon, name) = tab_face(section);
+            tabs = tabs.push(tab(icon, section, name));
         }
-        let header = header
+        if !overflow.is_empty() {
+            tabs = tabs.push(widget::tooltip(
+                island_button(icons::named("view-more-horizontal-symbolic"), self.tabs_overflow, Message::ToggleTabOverflow),
+                font::caption(fl!("more-tabs")),
+                widget::tooltip::Position::Bottom,
+            ));
+        }
+        // The wheel over the tabs goes through them.
+        let tabs = widget::mouse_area(tabs).on_scroll(Message::TabScroll);
+        let header = widget::Row::new()
+            .push(tabs)
             .push(widget::Space::new().width(Length::Fill))
             .push(self.shelf_actions())
             .push(font::body(self.clock_text()).font(font::semibold()))
@@ -526,6 +580,8 @@ impl Island {
             Tab::Home => self.home_tab(opacity),
             Tab::Calendar => self.calendar_tab(),
             Tab::Tasks => self.tasks_tab(),
+            Tab::Phone => self.phone_tab(),
+            Tab::Timer => self.timer_tab(),
             Tab::Settings => self.settings_tab().map(Message::Settings),
         };
 
@@ -538,13 +594,75 @@ impl Island {
             None => body,
         };
 
-        widget::Column::new()
-            .push(header)
+        let mut column = widget::Column::new().push(header);
+        if self.tabs_overflow && !overflow.is_empty() {
+            // The tabs that did not fit, named, below the header.
+            let mut more = widget::Row::new().spacing(spacing.space_xxxs);
+            for section in overflow {
+                let (icon, name) = tab_face(section);
+                more = more.push(
+                    button::custom(
+                        widget::Row::new()
+                            .push(widget::icon(icon).size(16))
+                            .push(font::body(name))
+                            .spacing(spacing.space_xxs)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding([spacing.space_xxxs, spacing.space_xs])
+                    .class(chip_class(false))
+                    .on_press(Message::SelectTab(section)),
+                );
+            }
+            column = column.push(more);
+        }
+        column
             .push(body)
             .spacing(spacing.space_xs)
             .padding(spacing.space_xxs)
-            .width(Length::Fixed(EXPANDED_WIDTH))
+            .width(Length::Fixed(width))
             .into()
+    }
+
+    /// Width of the expanded island: wider for the home page with the phone beside it.
+    pub(super) fn expanded_width(&self) -> f32 {
+        if self.tab == Tab::Home && self.home_shows_phone() {
+            let spacing = cosmic::theme::spacing();
+            EXPANDED_WIDTH + super::phone::HOME_PHONE_WIDTH + f32::from(spacing.space_l) + 1.0
+        } else {
+            EXPANDED_WIDTH
+        }
+    }
+
+    /// The tabs that fit the header of an island `width` wide, and the rest.
+    /// The shown tab is always among those that fit.
+    fn header_tabs(&self, width: f32) -> (Vec<Tab>, Vec<Tab>) {
+        let spacing = cosmic::theme::spacing();
+        // An icon button and the gap after it.
+        let slot = 20.0 + 2.0 * f32::from(spacing.space_xxs) + f32::from(spacing.space_xxxs);
+        let mut actions = 0.0;
+        if self.tab == Tab::Shelf && !self.share_page {
+            actions += slot;
+            if !self.shelves.current().items.is_empty() {
+                actions += 2.0 * slot + f32::from(spacing.space_xs);
+            }
+        }
+        // Settings, the clock and the shelf's buttons stay on the right.
+        let room = width - 2.0 * f32::from(spacing.space_xxs) - slot - 90.0 - actions;
+        let fits = (room / slot).floor().max(1.0) as usize;
+        let mut shown = self.tabs();
+        if shown.len() <= fits {
+            return (shown, Vec::new());
+        }
+        // One place goes to the button that shows the rest.
+        let mut rest = shown.split_off(fits.saturating_sub(1).max(1));
+        if let Some(i) = rest.iter().position(|t| *t == self.tab) {
+            let current = rest.remove(i);
+            if let Some(last) = shown.pop() {
+                rest.insert(0, last);
+            }
+            shown.push(current);
+        }
+        (shown, rest)
     }
 
     /// Share and clear buttons for the shown shelf, in the header while it has files.
@@ -1409,6 +1527,20 @@ fn file_icon(item: &Item) -> icon::Handle {
     named.handle()
 }
 
+/// The icon and name of a tab.
+pub(super) fn tab_face(tab: Tab) -> (icon::Handle, String) {
+    match tab {
+        Tab::Home => (icons::house(), fl!("tab-home")),
+        Tab::Media => (icons::named("audio-volume-high-symbolic"), fl!("section-media")),
+        Tab::Shelf => (icons::inbox(), fl!("section-shelf")),
+        Tab::Calendar => (icons::calendar(), fl!("section-calendar")),
+        Tab::Tasks => (icons::tasks(), fl!("section-tasks")),
+        Tab::Phone => (icons::smartphone(), fl!("section-phone")),
+        Tab::Timer => (icons::timer(), fl!("section-timer")),
+        Tab::Settings => (icons::named("emblem-system-symbolic"), fl!("settings")),
+    }
+}
+
 /// The lyrics with where they come from in their top right corner.
 fn with_lyrics_source(lyrics: Element<'_, Message>) -> Element<'_, Message> {
     let source = container(
@@ -1423,7 +1555,7 @@ fn with_lyrics_source(lyrics: Element<'_, Message>) -> Element<'_, Message> {
 }
 
 /// A labelled button whose label is in the interface font.
-fn form_button(label: String, class: cosmic::theme::Button) -> button::Button<'static, Message> {
+pub(super) fn form_button<M: Clone + 'static>(label: String, class: cosmic::theme::Button) -> button::Button<'static, M> {
     let spacing = cosmic::theme::spacing();
     button::custom(font::body(label))
         .padding([spacing.space_xxs, spacing.space_s])
@@ -1447,12 +1579,12 @@ pub(super) fn island_button(
     island_button_sized(handle, selected, Some(on_press), 20)
 }
 
-pub(super) fn island_button_sized(
+pub(super) fn island_button_sized<M: Clone + 'static>(
     handle: icon::Handle,
     selected: bool,
-    on_press: Option<Message>,
+    on_press: Option<M>,
     icon_size: u16,
-) -> Element<'static, Message> {
+) -> Element<'static, M> {
     let padding = cosmic::theme::spacing().space_xxs;
     button::custom(widget::icon(handle).size(icon_size))
         .padding(padding)
@@ -1549,7 +1681,7 @@ fn slider_class() -> cosmic::theme::iced::Slider {
 }
 
 /// Shelf names: a plate in the text color when selected or hovered.
-fn chip_class(selected: bool) -> cosmic::theme::Button {
+pub(super) fn chip_class(selected: bool) -> cosmic::theme::Button {
     fn style(theme: &cosmic::Theme, plate: f32, selected: bool) -> button::Style {
         let cosmic = theme.cosmic();
         let on = cosmic.background(theme.transparent).on;
@@ -1621,6 +1753,20 @@ pub(super) fn error_text(theme: &cosmic::Theme) -> cosmic::iced::widget::text::S
 }
 
 /// A faint plate in the text color, e.g. behind a missing album cover.
+/// The empty part of a progress bar: stronger than a plate, so the bar stays
+/// visible even before anything has played.
+pub(super) fn rail_style(theme: &cosmic::Theme, radius: [f32; 4]) -> container::Style {
+    let on = theme.cosmic().background(theme.transparent).on;
+    container::Style {
+        background: Some(faded(Color { a: 0.25, ..on.into() }).into()),
+        border: cosmic::iced::Border {
+            radius: radius.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
 pub(super) fn plate_style(theme: &cosmic::Theme, radius: [f32; 4]) -> container::Style {
     let on = theme.cosmic().background(theme.transparent).on;
     container::Style {

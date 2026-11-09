@@ -449,6 +449,7 @@ impl ShareTarget {
         match kind.as_str() {
             "desktop" | "laptop" => "computer-symbolic",
             "tv" => "video-display-symbolic",
+            // COSMIC Connect says "phone" where KDE Connect says "smartphone".
             _ => "phone-symbolic",
         }
     }
@@ -474,6 +475,9 @@ impl ShareTarget {
                 .await
                 .map_err(|e| e.to_string())?;
             return Ok(());
+        }
+        if super::phone::running().await == Some(super::phone::Backend::Cosmic) {
+            return super::phone::send_files(id, super::phone::Backend::Cosmic, paths).await;
         }
         for path in paths {
             tokio::process::Command::new("kdeconnect-cli")
@@ -532,6 +536,15 @@ pub async fn detect_share_targets() -> Vec<ShareTarget> {
                 *kind = found;
             }
         }
+        return targets;
+    }
+    if super::phone::running().await == Some(super::phone::Backend::Cosmic) {
+        let mut targets: Vec<_> = super::phone::cosmic_share_targets()
+            .await
+            .into_iter()
+            .map(|(id, name, kind)| ShareTarget::KdeConnect { id, name, kind })
+            .collect();
+        targets.sort_by_key(ShareTarget::label);
         return targets;
     }
     if !in_path("kdeconnect-cli") {

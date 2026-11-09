@@ -158,13 +158,16 @@ async fn run(output: &mut mpsc::Sender<Option<MediaState>>) -> zbus::Result<()> 
             }
         }
 
-        let Ok(state) = tokio::time::timeout(Duration::from_secs(15), current(&mut players)).await
+        let Ok(mut state) = tokio::time::timeout(Duration::from_secs(15), current(&mut players)).await
         else {
             tracing::warn!("MPRIS players did not answer in time");
             stale = true;
             continue;
         };
         stale = false;
+        if let (Some(new), Some(Some(last))) = (&mut state, &last_sent) {
+            keep_length(last, new);
+        }
         // Positions are extrapolated by the UI; resend only on real changes or drift.
         if last_sent.as_ref().is_none_or(|last| differs(last, &state)) {
             last_sent = Some(state.clone());
@@ -172,6 +175,18 @@ async fn run(output: &mut mpsc::Sender<Option<MediaState>>) -> zbus::Result<()> 
                 return Ok(());
             }
         }
+    }
+}
+
+/// Browsers sometimes resend a track's metadata without its length; keep the
+/// one already known, so the progress bar does not vanish.
+fn keep_length(last: &MediaState, new: &mut MediaState) {
+    if new.length.is_none()
+        && new.player == last.player
+        && new.title == last.title
+        && new.track_id == last.track_id
+    {
+        new.length = last.length;
     }
 }
 
@@ -385,6 +400,9 @@ pub async fn fetch_art(url: String) -> Option<PathBuf> {
         PathBuf::from(percent_decode(path))
     } else if url.starts_with("http://") || url.starts_with("https://") {
         download(&url).await?
+    } else if url.starts_with("data:") {
+        // mpv-mpris hands over embedded covers inline.
+        save_data_uri(&url).await?
     } else {
         return None;
     };
@@ -411,6 +429,50 @@ async fn download(url: &str) -> Option<PathBuf> {
     tokio::fs::create_dir_all(&dir).await.ok()?;
     tokio::fs::write(&path, &bytes).await.ok()?;
     Some(path)
+}
+
+/// Writes the image of a `data:…;base64,…` URI into the cache.
+async fn save_data_uri(url: &str) -> Option<PathBuf> {
+    use crate::thumbnail::{cache_dir, stable_hash};
+    let (header, payload) = url.strip_prefix("data:")?.split_once(',')?;
+    if !header.ends_with(";base64") {
+        return None;
+    }
+    let dir = cache_dir()?.join("art");
+    let path = dir.join(format!("{:016x}", stable_hash(url)));
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        return Some(path);
+    }
+    let bytes = base64_decode(payload)?;
+    tokio::fs::create_dir_all(&dir).await.ok()?;
+    tokio::fs::write(&path, &bytes).await.ok()?;
+    Some(path)
+}
+
+/// Decodes standard or URL-safe base64, skipping whitespace and padding.
+fn base64_decode(s: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        acc = (acc << 6) | value(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 pub fn percent_decode(s: &str) -> String {
@@ -471,6 +533,24 @@ mod tests {
     fn position_stops_at_length() {
         let later = Instant::now() + Duration::from_secs(1000);
         assert_eq!(state(Status::Playing).position_at(later), Duration::from_secs(150));
+    }
+
+    #[test]
+    fn keeps_length_of_the_same_track() {
+        let last = state(Status::Playing);
+        let mut same = MediaState { length: None, ..last.clone() };
+        keep_length(&last, &mut same);
+        assert_eq!(same.length, last.length);
+        let mut other = MediaState { length: None, title: "Jiná".into(), ..last.clone() };
+        keep_length(&last, &mut other);
+        assert_eq!(other.length, None);
+    }
+
+    #[test]
+    fn decodes_base64() {
+        assert_eq!(base64_decode("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(base64_decode("aGVs\nbG8h").unwrap(), b"hello!");
+        assert!(base64_decode("a*b").is_none());
     }
 
     #[test]

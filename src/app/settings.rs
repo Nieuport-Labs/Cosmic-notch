@@ -31,7 +31,13 @@ pub enum Message {
     ReduceMotion(bool),
     Lyrics(bool),
     ShowSection(Section, bool),
+    /// Moves a section's tab earlier (−1) or later (1).
+    MoveSection(Section, i32),
+    PhoneNotifications(bool),
+    TimerPopup(bool),
     ShowCard(HomeCard, bool),
+    Greeting(bool),
+    NextEvent(bool),
     GoogleTasks(bool),
     GoogleCalendar(bool),
     ClipboardHistory(bool),
@@ -130,6 +136,20 @@ impl Island {
                     self.write(|c, h| c.set_hidden_sections(h, hidden));
                 }
             }
+            Message::MoveSection(section, delta) => {
+                let mut order = self.config.ordered_sections();
+                if let Some(i) = order.iter().position(|s| *s == section) {
+                    let j = i as i32 + delta;
+                    if (0..order.len() as i32).contains(&j) {
+                        order.swap(i, j as usize);
+                        self.write(|c, h| c.set_section_order(h, order));
+                    }
+                }
+            }
+            Message::PhoneNotifications(v) => self.write(|c, h| c.set_phone_notifications(h, v)),
+            Message::TimerPopup(v) => self.write(|c, h| c.set_timer_popup(h, v)),
+            Message::Greeting(v) => self.write(|c, h| c.set_greeting(h, v)),
+            Message::NextEvent(v) => self.write(|c, h| c.set_next_event(h, v)),
             Message::ShowCard(card, show) => {
                 let mut hidden = self.config.hidden_cards.clone();
                 hidden.retain(|c| *c != card);
@@ -236,7 +256,9 @@ impl Island {
         // The last shown section can't be switched off, so the island never empties.
         let shown = Section::ALL.iter().filter(|s| config.shows(**s)).count();
         let mut sections = settings::section().title(fl!("sections"));
-        for section in Section::ALL {
+        let order = config.ordered_sections();
+        let last = order.len() - 1;
+        for (i, section) in order.into_iter().enumerate() {
             let show = config.shows(section);
             let label = match section {
                 Section::Home => fl!("section-home"),
@@ -244,6 +266,8 @@ impl Island {
                 Section::Shelf => fl!("section-shelf"),
                 Section::Calendar => fl!("section-calendar"),
                 Section::Tasks => fl!("section-tasks"),
+                Section::Phone => fl!("section-phone-long"),
+                Section::Timer => fl!("section-timer"),
             };
             let toggle = widget::toggler(show);
             let toggle = if show && shown == 1 {
@@ -251,8 +275,23 @@ impl Island {
             } else {
                 toggle.on_toggle(move |v| Message::ShowSection(section, v))
             };
-            sections = sections.add(settings::item(label, toggle));
+            // Up and down arrows set the order of the tabs.
+            let arrow = |icon: &'static str, delta: i32, enabled: bool| {
+                widget::button::icon(crate::icons::named(icon))
+                    .icon_size(16)
+                    .on_press_maybe(enabled.then_some(Message::MoveSection(section, delta)))
+            };
+            sections = sections.add(settings::item(
+                label,
+                widget::Row::new()
+                    .push(arrow("go-up-symbolic", -1, i > 0))
+                    .push(arrow("go-down-symbolic", 1, i < last))
+                    .push(toggle)
+                    .spacing(spacing.space_xxs)
+                    .align_y(Alignment::Center),
+            ));
         }
+        let sections = sections.add(font::caption(fl!("sections-hint")));
 
         let clock = settings::section().title(fl!("clock")).add(
             widget::Column::new()
@@ -369,19 +408,29 @@ impl Island {
                 .spacing(spacing.space_xxxs),
         );
 
-        let mut cards = settings::section().title(fl!("home-cards"));
+        let mut cards = settings::section()
+            .title(fl!("home-cards"))
+            .add(settings::item(
+                fl!("card-greeting"),
+                widget::toggler(config.greeting).on_toggle(Message::Greeting),
+            ))
+            .add(settings::item(
+                fl!("card-event"),
+                widget::toggler(config.next_event).on_toggle(Message::NextEvent),
+            ));
         for card in HomeCard::ALL {
             // No card for a graphics card the kernel doesn't report on.
             if card == HomeCard::Gpu && !crate::modules::system::gpu_present() {
                 continue;
             }
             let label = match card {
-                HomeCard::Greeting => fl!("card-greeting"),
+                HomeCard::Greeting => continue,
                 HomeCard::Cpu => fl!("card-cpu"),
                 HomeCard::Gpu => fl!("card-gpu"),
                 HomeCard::Network => fl!("card-network"),
                 HomeCard::Player => fl!("card-player"),
                 HomeCard::Storage => fl!("card-storage"),
+                HomeCard::Phone => fl!("card-phone"),
             };
             cards = cards.add(settings::item(
                 label,
@@ -423,6 +472,26 @@ impl Island {
                 .spacing(spacing.space_xxxs),
         );
 
+        let phone = settings::section().title(fl!("section-phone-long")).add(
+            widget::Column::new()
+                .push(settings::item(
+                    fl!("phone-notifications-setting"),
+                    widget::toggler(config.phone_notifications).on_toggle(Message::PhoneNotifications),
+                ))
+                .push(font::caption(fl!("phone-hint")))
+                .spacing(spacing.space_xxxs),
+        );
+
+        let timer = settings::section().title(fl!("section-timer")).add(
+            widget::Column::new()
+                .push(settings::item(
+                    fl!("timer-popup"),
+                    widget::toggler(config.timer_popup).on_toggle(Message::TimerPopup),
+                ))
+                .push(font::caption(fl!("timer-popup-hint")))
+                .spacing(spacing.space_xxxs),
+        );
+
         widget::scrollable(
             widget::Column::new()
                 .push(sections)
@@ -434,6 +503,8 @@ impl Island {
                 .push(weather)
                 .push(history)
                 .push(tasks)
+                .push(phone)
+                .push(timer)
                 .push(lyrics)
                 .spacing(spacing.space_s)
                 .padding([0, spacing.space_xs, 0, 0])

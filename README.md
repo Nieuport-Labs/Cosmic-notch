@@ -69,14 +69,16 @@ folder to submit to that repository, with the manifest pointing at the pushed co
 - `libpulse-simple` (package `libpulse0`, works with PipeWire) for the bars next to the playing
   track. Without it the bars stand still.
 - GNOME Online Accounts and `gnome-control-center` for Google Tasks.
-- Optionally KDE Connect to send files. LocalSend is not needed on this computer.
+- Optionally KDE Connect or COSMIC Connect for the phone and to send files. LocalSend is not
+  needed on this computer.
 
 ## Using it
 
 - **Hover**: after a short delay (300 ms by default) the island opens; it closes when the pointer leaves.
 - **Click**: opens the island and keeps it open. Another click or **Esc** closes it.
 - **Middle click**: play/pause.
-- **Home**: a greeting by the time of day with the next event of Google Calendar, CPU use with
+- **Home**: a greeting by the time of day and the next event of Google Calendar (each switched on
+  in the settings), CPU use with
   history, clock speed and temperature, the graphics card (AMD and Intel), network speed, a small
   player whose background fills as the track plays, and one card with memory and disks. Below
   that, the battery and uptime. The settings choose which cards show.
@@ -109,6 +111,17 @@ folder to submit to that repository, with the manifest pointing at the pushed co
 - **Tasks**: type a task and press Enter. A double click renames it, the cross deletes it. A ticked
   task is struck through and slides away; untick it in time and it stays. Tasks are kept in
   cosmic-config state (`~/.local/state/cosmic/io.github.jiricepelka.CosmicExtIsland`).
+- **Phone**: while a phone is connected through KDE Connect or COSMIC Connect, it has a tab of its
+  own (model, battery, ring, send the clipboard, browse its files, its latest notifications) and
+  stands on the right of the home page, which grows wider for it. Its notifications drop down from
+  the compact island for a few seconds, like on a phone; a click opens the phone tab.
+- **Timer**: a stopwatch with laps, a timer with presets or a time of your own (`5`, `5:30`), and
+  alarms that repeat on the days you pick. A running timer or stopwatch shows next to the clock, or,
+  with **Larger popup while running** in the settings, hangs below the compact island with its
+  buttons. When the time is up the island rings and drops down with **+1 min** (or **Snooze**) and
+  **Stop**.
+- **Many tabs**: the order of the tabs is set in the settings. Tabs that do not fit go behind a
+  **…** button, and the mouse wheel over the tabs goes through all of them.
 - **Bars next to the track** show the actual sound: while something plays, the island reads the
   monitor of the default output. A recording stream named "Dynamic Island" shows
   up in the mixer only then.

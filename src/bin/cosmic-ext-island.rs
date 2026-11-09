@@ -18,9 +18,11 @@ fn main() -> cosmic::iced::Result {
             "--expand=calendar" => flags.expand = Some(Tab::Calendar),
             "--expand=home" => flags.expand = Some(Tab::Home),
             "--expand=tasks" => flags.expand = Some(Tab::Tasks),
+            "--expand=phone" => flags.expand = Some(Tab::Phone),
+            "--expand=timer" => flags.expand = Some(Tab::Timer),
             "--expand=settings" => flags.expand = Some(Tab::Settings),
             "--help" | "-h" => {
-                println!("Usage: cosmic-ext-island [--expand[=media|shelf|calendar|settings]]");
+                println!("Usage: cosmic-ext-island [--expand[=media|shelf|calendar|home|tasks|phone|timer|settings]]");
                 return Ok(());
             }
             other => eprintln!("ignoring unknown argument {other}"),

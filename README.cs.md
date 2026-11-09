@@ -71,7 +71,8 @@ složku pro pull request do toho repozitáře, s manifestem ukazujícím na push
 - COSMIC (cosmic-comp a cosmic-panel), Wayland.
 - `libpulse-simple` (balík `libpulse0`, funguje i s PipeWire) pro pruhy u skladby. Bez něj pruhy stojí.
 - Pro Google Tasks GNOME Online Accounts a `gnome-control-center`.
-- Volitelně KDE Connect pro posílání souborů. LocalSend na tomto počítači není potřeba.
+- Volitelně KDE Connect nebo COSMIC Connect pro telefon a posílání souborů. LocalSend na tomto
+  počítači není potřeba.
 
 Odinstalace: `just uninstall`.
 
@@ -98,7 +99,8 @@ Odinstalace: `just uninstall`.
   vloží jako text, do složky jako soubor `.txt`, kliknutím se zkopíruje zpět do schránky. Kliknutí
   na soubor ho otevře. Vložené texty a obrázky se drží v `~/.local/share/cosmic-ext-island/snippets`
   a smažou se, jakmile nejsou v žádné přihrádce.
-- **Domů**: pozdrav podle denní doby s další událostí z Google Kalendáře, vytížení procesoru
+- **Domů**: pozdrav podle denní doby a další událost z Google Kalendáře (každé se zapíná
+  v nastavení zvlášť), vytížení procesoru
   s historií, frekvencí a teplotou, grafika (AMD a Intel), rychlost sítě (stahování nahoru,
   odesílání dolů), malý přehrávač a jedna karta s pamětí a disky. Pod tím je baterie a doba od
   zapnutí. Které karty se ukážou, se volí v nastavení. Údaje se čtou z `/proc` a `/sys` jednou za sekundu. Síťové disky se vynechávají, protože
@@ -107,6 +109,16 @@ Odinstalace: `just uninstall`.
   odškrtnutí políčko poskočí, text přeškrtne čára, úkol odjede doprava a seznam se zavře; když ho
   stihneš odškrtnout zpět, zůstane. Úkoly se
   ukládají ve stavu cosmic-config (`~/.local/state/cosmic/io.github.jiricepelka.CosmicExtIsland`).
+- **Telefon**: když je připojený telefon přes KDE Connect nebo COSMIC Connect, má vlastní záložku
+  (model, baterie, prozvonění, poslání schránky, procházení souborů, poslední notifikace) a stojí
+  vpravo na domovské stránce, která se kvůli němu rozšíří. Jeho notifikace na pár sekund
+  vyjedou z kompaktního ostrova jako na telefonu; klik otevře záložku telefonu.
+- **Časovač**: stopky s koly, časovač s předvolbami nebo vlastním časem (`5`, `5:30`) a budíky,
+  které se opakují ve vybrané dny. Běžící časovač či stopky jsou vidět vedle hodin, nebo
+  s volbou **Větší okno, když běží** visí pod kompaktním ostrovem i s tlačítky. Když čas vyprší,
+  ostrov zazvoní a vyjede s tlačítky **+1 min** (nebo **Odložit**) a **Zastavit**.
+- **Hodně záložek**: pořadí záložek se nastaví v nastavení. Co se nevejde, schová se pod tlačítko
+  **…** a kolečko myši nad záložkami projde všechny.
 - **Odeslání do zařízení**: ikona odeslání otevře stránku se zařízeními v síti. Ostrov sám mluví
   protokolem [LocalSend](https://localsend.org) (v2), na tomto počítači LocalSend být nemusí; na
   druhém zařízení stačí otevřená aplikace LocalSend. Kliknutím na zařízení se pošle celá přihrádka

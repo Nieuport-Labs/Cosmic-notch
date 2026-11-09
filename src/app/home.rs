@@ -9,7 +9,7 @@ use cosmic::iced::{Alignment, Color, Length};
 use cosmic::widget::{self, container};
 use cosmic::Element;
 
-use super::view::{accent_text, media_button, plate_style, secondary_text};
+use super::view::{accent_text, media_button, plate_style, rail_style, secondary_text};
 use super::{Island, Message};
 use crate::config::HomeCard;
 use crate::fl;
@@ -185,23 +185,42 @@ impl Island {
             cards = cards.push(figure);
         }
 
-        let mut page = widget::Column::new().spacing(spacing.space_s).padding([spacing.space_xxs, spacing.space_xs]);
-        if self.config.shows_card(HomeCard::Greeting) {
-            page = page.push(self.greeting());
-        }
+        let mut figures = widget::Column::new().spacing(spacing.space_s);
         if has_cards {
-            page = page.push(cards);
+            figures = figures.push(cards);
         }
         if self.config.shows_card(HomeCard::Player) && self.media.is_some() || has_usage {
-            page = page.push(second_row);
+            figures = figures.push(second_row);
         }
-        page.into()
+        // The phone stands on the right of the figures, the page wider for it;
+        // the greeting keeps the whole width above both.
+        let body: Element<'_, Message> = match self.home_phone().filter(|_| self.home_shows_phone()) {
+            Some(phone) => widget::Row::new()
+                .push(figures.width(Length::Fill))
+                .push(
+                    container(widget::Space::new())
+                        .width(Length::Fixed(1.0))
+                        .height(Length::Fixed(180.0))
+                        .class(cosmic::theme::Container::custom(|theme| plate_style(theme, [0.0; 4]))),
+                )
+                .push(phone)
+                .spacing(spacing.space_l / 2)
+                .align_y(Alignment::Center)
+                .into(),
+            None => figures.into(),
+        };
+        let mut page = widget::Column::new().spacing(spacing.space_s).padding([spacing.space_xxs, spacing.space_xs]);
+        if let Some(greeting) = self.greeting() {
+            page = page.push(greeting);
+        }
+        page.push(body).into()
     }
 }
 
 impl Island {
-    /// A greeting by the time of day, the date, and the next event of Google Calendar.
-    fn greeting(&self) -> Element<'_, Message> {
+    /// A greeting by the time of day, the weather and the next event of Google Calendar,
+    /// each when it is on; nothing when none is.
+    fn greeting(&self) -> Option<Element<'_, Message>> {
         use chrono::Timelike;
         let spacing = cosmic::theme::spacing();
         let greeting = match self.now.hour() {
@@ -214,16 +233,22 @@ impl Island {
             Some(name) => format!("{greeting}, {name}"),
             None => greeting,
         };
-        // The date is in the island's header already.
+        // The date is in the island's header already. Without the greeting,
+        // the weather and the event keep to the right.
         let mut row = widget::Row::new()
-            .push(
-                font::title3(title)
-                    .font(font::bold())
-                    .width(Length::Fill),
-            )
+            .push(if self.config.greeting {
+                Element::from(font::title3(title).font(font::bold()).width(Length::Fill))
+            } else {
+                widget::Space::new().width(Length::Fill).into()
+            })
             .align_y(Alignment::Center);
+        let weather = self.shown_weather();
+        let event = self.next_event_text().filter(|_| self.config.next_event);
+        if !self.config.greeting && weather.is_none() && event.is_none() {
+            return None;
+        }
         // The weather faces the greeting, on one line no taller than it.
-        if let Some(w) = self.shown_weather() {
+        if let Some(w) = weather {
             use crate::modules::weather;
             row = row.push(
                 widget::Row::new()
@@ -242,7 +267,7 @@ impl Island {
                     .align_y(Alignment::Center),
             );
         }
-        if let Some(text) = self.next_event_text() {
+        if let Some(text) = event {
             row = row.push(widget::Space::new().width(Length::Fixed(f32::from(spacing.space_m))));
             row = row.push(
                 container(
@@ -263,7 +288,7 @@ impl Island {
                 })),
             );
         }
-        row.into()
+        Some(row.into())
     }
 
     /// "Dentist · 14:30" for the next event, if Google Calendar shows one.
@@ -392,7 +417,7 @@ fn small_card(body: Element<'_, Message>) -> Element<'_, Message> {
 }
 
 /// A thin line that fills with `share` (0–1), for how far the track has played.
-fn progress_line(share: f32) -> Element<'static, Message> {
+pub(super) fn progress_line(share: f32) -> Element<'static, Message> {
     let filled = (share.clamp(0.0, 1.0) * 1000.0).round() as u16;
     let mut row = widget::Row::new().height(Length::Fill);
     if filled > 0 {
@@ -416,7 +441,7 @@ fn progress_line(share: f32) -> Element<'static, Message> {
     container(row)
         .width(Length::Fill)
         .height(Length::Fixed(3.0))
-        .class(cosmic::theme::Container::custom(|theme| plate_style(theme, [2.0; 4])))
+        .class(cosmic::theme::Container::custom(|theme| rail_style(theme, [2.0; 4])))
         .into()
 }
 

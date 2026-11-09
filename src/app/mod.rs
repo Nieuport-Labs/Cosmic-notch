@@ -6,7 +6,9 @@
 mod events;
 mod home;
 mod settings;
+mod phone;
 mod sync;
+mod timer;
 mod todo;
 mod view;
 
@@ -66,11 +68,24 @@ impl Tab {
             Tab::Shelf => Some(Section::Shelf),
             Tab::Calendar => Some(Section::Calendar),
             Tab::Tasks => Some(Section::Tasks),
+            Tab::Phone => Some(Section::Phone),
+            Tab::Timer => Some(Section::Timer),
             Tab::Settings => None,
         }
     }
 
-    pub const SECTIONS: [Tab; 5] = [Tab::Home, Tab::Media, Tab::Shelf, Tab::Calendar, Tab::Tasks];
+    fn of(section: config::Section) -> Tab {
+        use config::Section;
+        match section {
+            Section::Home => Tab::Home,
+            Section::Media => Tab::Media,
+            Section::Shelf => Tab::Shelf,
+            Section::Calendar => Tab::Calendar,
+            Section::Tasks => Tab::Tasks,
+            Section::Phone => Tab::Phone,
+            Section::Timer => Tab::Timer,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -81,6 +96,8 @@ pub enum Tab {
     Shelf,
     Calendar,
     Tasks,
+    Phone,
+    Timer,
     Settings,
 }
 
@@ -100,6 +117,8 @@ struct SurfaceState {
     hovered: bool,
     /// Bumped on every pointer enter/leave, so stale hover timers are ignored.
     hover_generation: u64,
+    /// When the pointer last left the island.
+    left_at: Option<Instant>,
     /// When the current content (compact or expanded) appeared, for its fade-in.
     content_since: Instant,
     /// A file is dragged over the island.
@@ -112,6 +131,10 @@ struct SurfaceState {
     /// When something was dropped on the island, for its flash.
     dropped_at: Option<Instant>,
 }
+
+/// A loss of the keyboard this soon after the pointer left came with the leave,
+/// not from a click elsewhere.
+const UNFOCUS_WITH_LEAVE: Duration = Duration::from_millis(600);
 
 /// How much the island swells while a file is held over it.
 const DRAG_SWELL: Size = Size::new(14.0, 8.0);
@@ -224,6 +247,22 @@ pub struct Island {
     /// The place typed in the settings, and what came of looking it up.
     weather_query: String,
     weather_status: Option<String>,
+    /// The phone connected through KDE Connect.
+    phone: Option<crate::modules::phone::Phone>,
+    /// Its latest notifications, newest first.
+    phone_log: std::collections::VecDeque<crate::modules::phone::Notification>,
+    /// A notification dropping down from the compact island, with its number.
+    banner: Option<(crate::modules::phone::Notification, u64)>,
+    banner_generation: u64,
+    timers: timer::Timers,
+    /// Tabs that did not fit the header are shown below it.
+    tabs_overflow: bool,
+    /// When the wheel last switched tabs, so one flick is one tab.
+    tab_scrolled: Option<Instant>,
+    /// Outputs with a maximized window in front, where the panel has no gap.
+    maximized_outputs: Vec<String>,
+    /// The phone tab's menu of what can be done with it is open.
+    phone_menu: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -327,6 +366,21 @@ pub enum Message {
     WeatherFetch,
     WeatherLoaded(Result<crate::modules::weather::Weather, String>),
     WeatherFound(Result<Option<crate::modules::weather::Place>, String>),
+    Phone(crate::modules::phone::Event),
+    PhoneAction(crate::modules::phone::Action),
+    /// A notification's time in the compact island is over.
+    BannerElapsed(u64),
+    Timer(timer::Message),
+    /// The timer ran out.
+    TimerDone,
+    /// An alarm's time came.
+    AlarmDue(u64),
+    /// The wheel over the tabs: to the next or the previous one.
+    TabScroll(cosmic::iced::mouse::ScrollDelta),
+    ToggleTabOverflow,
+    TogglePhoneMenu,
+    /// The outputs with a maximized window in front changed.
+    Maximized(Vec<String>),
 }
 
 impl cosmic::Application for Island {
@@ -396,6 +450,15 @@ impl cosmic::Application for Island {
             weather: None,
             weather_query: String::new(),
             weather_status: None,
+            phone: None,
+            phone_log: Default::default(),
+            banner: None,
+            banner_generation: 0,
+            timers: Default::default(),
+            tabs_overflow: false,
+            tab_scrolled: None,
+            maximized_outputs: Vec::new(),
+            phone_menu: false,
         };
         let mut island = island;
         if flags.expand.is_none() {
@@ -406,6 +469,7 @@ impl cosmic::Application for Island {
             island.shelves.enable_history(crate::fl!("clipboard"));
         }
         island.load_todos();
+        island.load_alarms();
         crate::modules::system::start();
         let thumbnails = island.load_thumbnails();
         let sync = island.sync_tasks();
@@ -431,25 +495,32 @@ impl cosmic::Application for Island {
                     state.measured = size;
                     state.anim.go(state.target(), Instant::now());
                     let mut tasks = vec![self.sync_surfaces(Instant::now())];
-                    if !self.surfaces[&id].expanded {
+                    // What drops down from the compact island hangs below the panel
+                    // and takes no room in it.
+                    if !self.surfaces[&id].expanded && !self.drops_down() {
                         tasks.push(self.publish_compact_width(size.width));
                     }
                     return Task::batch(tasks);
                 }
             }
             Message::PointerEntered(id) => {
+                tracing::debug!(?id, "pointer entered");
                 let delay = Duration::from_millis(self.config.hover_delay_ms);
+                // Over what hangs below the compact island (its buttons), only a click opens it.
+                let drops_down = self.drops_down();
                 if let Some(state) = self.surfaces.get_mut(&id) {
                     state.hovered = true;
                     state.hover_generation += 1;
-                    if !state.expanded {
+                    if !state.expanded && !drops_down {
                         return delayed(delay, Message::HoverElapsed(id, state.hover_generation));
                     }
                 }
             }
             Message::PointerLeft(id) => {
+                tracing::debug!(?id, "pointer left");
                 let delay = Duration::from_millis(self.config.collapse_delay_ms);
                 if let Some(state) = self.surfaces.get_mut(&id) {
+                    state.left_at = Some(Instant::now());
                     state.hovered = false;
                     state.hover_generation += 1;
                     if state.expanded && !state.pinned {
@@ -458,6 +529,7 @@ impl cosmic::Application for Island {
                 }
             }
             Message::HoverElapsed(id, generation) => {
+                tracing::debug!(?id, generation, "hover delay elapsed");
                 if let Some(state) = self.surfaces.get(&id)
                     && state.hover_generation == generation
                     && !state.pinned
@@ -466,6 +538,7 @@ impl cosmic::Application for Island {
                 }
             }
             Message::PillPressed(id) => {
+                tracing::debug!(?id, "island pressed");
                 if let Some(state) = self.surfaces.get_mut(&id) {
                     if state.expanded && !state.pinned {
                         // Opened by hovering: a click keeps it open.
@@ -478,13 +551,29 @@ impl cosmic::Application for Island {
                 }
             }
             Message::Unfocused(id) => {
+                tracing::debug!(?id, "island lost the keyboard");
                 // A click elsewhere closes the island the user opened with a click.
+                let delay = Duration::from_millis(self.config.collapse_delay_ms);
                 if let Some(state) = self.surfaces.get_mut(&id)
                     && state.expanded
                     && state.pinned
                     && !state.drag_over
                 {
                     state.pinned = false;
+                    // Newer cosmic-comp takes the keyboard away as soon as the pointer
+                    // leaves: then this is a leave, which waits for the collapse delay
+                    // and is called off when the pointer comes back.
+                    let just_left = state
+                        .left_at
+                        .is_some_and(|at| at.elapsed() < UNFOCUS_WITH_LEAVE);
+                    if state.hovered {
+                        // Still pointed at: it closes once the pointer leaves.
+                        return Task::none();
+                    }
+                    if just_left {
+                        state.hover_generation += 1;
+                        return delayed(delay, Message::HoverElapsed(id, state.hover_generation));
+                    }
                     return self.set_expanded(id, false);
                 }
             }
@@ -508,11 +597,14 @@ impl cosmic::Application for Island {
                 }
                 if tab != self.tab {
                     // Tabs further right come in from the right.
-                    let order = |t: Tab| Tab::SECTIONS.iter().position(|s| *s == t).unwrap_or(Tab::SECTIONS.len());
+                    let tabs = self.tabs();
+                    let order = |t: Tab| tabs.iter().position(|s| *s == t).unwrap_or(tabs.len());
                     let side = if order(tab) > order(self.tab) { 1.0 } else { -1.0 };
                     self.tab_changed = Some((Instant::now(), side));
                 }
                 self.tab = tab;
+                self.tabs_overflow = false;
+                self.phone_menu = false;
                 match tab {
                     Tab::Shelf => return detect_share_targets(),
                     Tab::Calendar => return self.sync_calendar(),
@@ -523,6 +615,7 @@ impl cosmic::Application for Island {
                             self.sync_tasks(),
                         ]);
                     }
+                    Tab::Phone => self.banner = None,
                     _ => {}
                 }
             }
@@ -656,6 +749,8 @@ impl cosmic::Application for Island {
                 // A file over the island opens the shelf, and the island swells to take it.
                 self.tab = Tab::Shelf;
                 self.share_page = false;
+                // Opens on the shelf, not on a notification's phone.
+                self.banner = None;
                 let task = self.set_expanded(id, true);
                 if let Some(state) = self.surfaces.get_mut(&id) {
                     state.drag_over = true;
@@ -1064,6 +1159,57 @@ impl cosmic::Application for Island {
                 Ok(None) => self.weather_status = Some(crate::fl!("weather-not-found")),
                 Err(err) => self.weather_status = Some(crate::fl!("weather-error", error = err)),
             },
+            Message::Phone(event) => return self.phone_event(event),
+            Message::PhoneAction(action) => {
+                self.phone_menu = false;
+                if let Some(phone) = self.phone.clone() {
+                    return cosmic::iced::Task::<()>::future(crate::modules::phone::act(phone, action)).discard();
+                }
+            }
+            Message::BannerElapsed(generation) => {
+                if self.banner.as_ref().is_some_and(|(_, g)| *g == generation) {
+                    self.banner = None;
+                    self.restart_compact_content();
+                }
+            }
+            Message::Timer(message) => return self.update_timer(message),
+            Message::TimerDone => return self.ring(timer::Ringing::Timer),
+            Message::AlarmDue(id) => {
+                self.timers.alarms.rang(id);
+                self.save_alarms();
+                return self.ring(timer::Ringing::Alarm(id));
+            }
+            Message::TabScroll(delta) => {
+                use cosmic::iced::mouse::ScrollDelta;
+                let now = Instant::now();
+                if self.tab_scrolled.is_some_and(|at| now.duration_since(at) < Duration::from_millis(250)) {
+                    return Task::none();
+                }
+                let (x, y) = match delta {
+                    ScrollDelta::Lines { x, y } => (x, y),
+                    ScrollDelta::Pixels { x, y } => (x / 20.0, y / 20.0),
+                };
+                // Horizontal scrolling too, and down means on, like reading.
+                let step = if y.abs() >= x.abs() { -y } else { -x };
+                if step.abs() < 0.5 {
+                    return Task::none();
+                }
+                let tabs = self.tabs();
+                let Some(index) = tabs.iter().position(|t| *t == self.tab) else {
+                    return Task::none();
+                };
+                let next = if step > 0.0 { index + 1 } else { index.wrapping_sub(1) };
+                if let Some(tab) = tabs.get(next).copied() {
+                    self.tab_scrolled = Some(now);
+                    return self.update(Message::SelectTab(tab));
+                }
+            }
+            Message::ToggleTabOverflow => self.tabs_overflow = !self.tabs_overflow,
+            Message::TogglePhoneMenu => self.phone_menu = !self.phone_menu,
+            Message::Maximized(outputs) => {
+                self.maximized_outputs = outputs;
+                return self.place_surfaces();
+            }
         }
         Task::none()
     }
@@ -1085,17 +1231,34 @@ impl cosmic::Application for Island {
         self.publish_visibility();
         let expanded = self.surfaces.values().any(|s| s.expanded);
         // Every message redraws the island, so the clock ticks only as often as it changes.
-        let tick = if expanded || clock::shows_seconds(&self.clock_format()) {
+        let tick = if expanded && self.tab == Tab::Timer && self.timers.stopwatch.running() {
+            // Tenths of a second.
+            Duration::from_millis(100)
+        } else if expanded
+            || clock::shows_seconds(&self.clock_format())
+            || self.timers.stopwatch.running()
+            || self.timers.countdown.running()
+        {
             Duration::from_secs(1)
         } else {
             Duration::from_secs(60)
         };
         let mut subscriptions = vec![
             Subscription::run_with(tick, clock::ticks).map(|()| Message::Tick),
-            cosmic::iced::event::listen_with(|event, status, _| match event {
+            cosmic::iced::event::listen_with(|event, status, window| match event {
                 cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
                     wayland::Event::Layer(wayland::LayerEvent::Unfocused, _, id),
                 )) => Some(Message::Unfocused(id)),
+                // The input zone is the pill, so the pointer entering or leaving the
+                // surface is entering or leaving the pill. The pill's mouse area alone
+                // can miss it: it keeps the last position after a leave, so it may still
+                // think it is hovered and then not see the next enter.
+                cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorEntered) => {
+                    Some(Message::PointerEntered(window))
+                }
+                cosmic::iced::Event::Mouse(cosmic::iced::mouse::Event::CursorLeft) => {
+                    Some(Message::PointerLeft(window))
+                }
                 cosmic::iced::Event::PlatformSpecific(PlatformSpecific::Wayland(
                     wayland::Event::Output(event, output),
                 )) => match event {
@@ -1217,6 +1380,13 @@ impl cosmic::Application for Island {
             subscriptions
                 .push(Subscription::run(crate::modules::audio::levels).map(Message::AudioLevels));
         }
+        if self.shows(Tab::Phone) || self.config.shows_card(config::HomeCard::Phone) || self.config.phone_notifications {
+            subscriptions.push(Subscription::run(crate::modules::phone::watch).map(Message::Phone));
+        }
+        subscriptions.extend(self.timer_subscriptions());
+        if self.panel.top_maximized < self.panel.top {
+            subscriptions.push(Subscription::run(crate::modules::maximized::watch).map(Message::Maximized));
+        }
         if self.surfaces.values().any(|s| s.synced.is_none()) {
             subscriptions.push(
                 cosmic::iced::time::every(Duration::from_millis(100))
@@ -1265,19 +1435,45 @@ impl Island {
 
     /// Whether the user keeps this tab in the island.
     fn shows(&self, tab: Tab) -> bool {
+        if tab == Tab::Phone && self.phone.is_none() {
+            return false;
+        }
         tab.section().is_none_or(|s| self.config.shows(s))
     }
 
+    /// The tabs of the header, in the user's order.
+    fn tabs(&self) -> Vec<Tab> {
+        self.config
+            .ordered_sections()
+            .into_iter()
+            .map(Tab::of)
+            .filter(|t| self.shows(*t))
+            .collect()
+    }
+
+    /// Something hangs below the compact island: a notification, a ringing
+    /// alarm, or a running timer shown large.
+    pub(super) fn drops_down(&self) -> bool {
+        self.banner.is_some() || self.timers.ringing.is_some() || self.timer_popup_shown()
+    }
+
+    /// The compact island's content changed shape: fade it in anew.
+    fn restart_compact_content(&mut self) {
+        let now = Instant::now();
+        for state in self.surfaces.values_mut().filter(|s| !s.expanded) {
+            state.content_since = now;
+        }
+    }
+
     /// The tab to fall back to when the shown one is hidden.
+    /// The tab the island starts on: the first in the user's order, or media
+    /// when the order was never changed.
     fn first_tab(&self) -> Tab {
         let preferred = Tab::default();
-        if self.shows(preferred) {
+        if self.config.section_order.is_empty() && self.shows(preferred) {
             return preferred;
         }
-        Tab::SECTIONS
-            .into_iter()
-            .find(|t| self.shows(*t))
-            .unwrap_or(Tab::Settings)
+        self.tabs().first().copied().unwrap_or(Tab::Settings)
     }
 
     fn clock_format(&self) -> String {
@@ -1336,6 +1532,17 @@ impl Island {
         state.content_since = Instant::now();
         if !expanded {
             state.pinned = false;
+        }
+        if expanded {
+            // Opening on what dropped down: its tab.
+            if self.timers.ringing.is_some() && self.shows(Tab::Timer) {
+                self.tab = Tab::Timer;
+            } else if self.banner.take().is_some() && self.shows(Tab::Phone) {
+                self.tab = Tab::Phone;
+            }
+            self.tabs_overflow = false;
+        }
+        if !expanded {
             self.share_page = false;
             // Reopen on the current month and today.
             self.calendar_month = crate::modules::calendar::shift_month(self.now.date_naive(), 0);
@@ -1397,7 +1604,8 @@ impl Island {
                         IcedOutput::Output(self.outputs[i].output.clone())
                     };
                     self.outputs[i].surface = Some(id);
-                    tasks.push(self.create_surface(id, output));
+                    let top = self.top_on(self.outputs[i].name.as_deref());
+                    tasks.push(self.create_surface(id, output, top));
                 }
                 (false, Some(id)) => {
                     self.outputs[i].surface = None;
@@ -1409,7 +1617,7 @@ impl Island {
         Task::batch(tasks)
     }
 
-    fn create_surface(&mut self, id: window::Id, output: IcedOutput) -> Task<Message> {
+    fn create_surface(&mut self, id: window::Id, output: IcedOutput, top: u32) -> Task<Message> {
         let height = self.panel.compact_height as f32;
         self.surfaces.insert(
             id,
@@ -1420,6 +1628,7 @@ impl Island {
                 pinned: self.start_expanded,
                 hovered: false,
                 hover_generation: 0,
+                left_at: None,
                 content_since: Instant::now(),
                 drag_over: false,
                 drag_generation: 0,
@@ -1427,7 +1636,7 @@ impl Island {
                 dropped_at: None,
             },
         );
-        let top = self.panel.top as i32;
+        let top = top as i32;
         // On the top layer, like the panel, the compositor hides the island behind a
         // focused fullscreen window; it is mapped after the panel, so it stays above it.
         let layer = if self.config.hide_in_fullscreen {
@@ -1466,6 +1675,26 @@ impl Island {
         )))
     }
 
+    /// Distance from the top of an output (by name; `None` for the active one)
+    /// to the island: less where a maximized window took the panel's gap.
+    fn top_on(&self, output: Option<&str>) -> u32 {
+        let maximized = match output {
+            Some(name) => self.maximized_outputs.iter().any(|o| o == name),
+            None => !self.maximized_outputs.is_empty(),
+        };
+        if maximized { self.panel.top_maximized } else { self.panel.top }
+    }
+
+    /// Moves every island to where its panel is now.
+    fn place_surfaces(&self) -> Task<Message> {
+        let active_only = self.active_output_only();
+        Task::batch(self.outputs.iter().filter_map(|o| {
+            let id = o.surface?;
+            let name = if active_only { None } else { o.name.as_deref() };
+            Some(set_margin(id, self.top_on(name)))
+        }))
+    }
+
     fn destroy_surface(&mut self, id: window::Id) -> Task<Message> {
         self.surfaces.remove(&id);
         cosmic::task::message(cosmic::Action::Cosmic(cosmic::app::Action::Surface(
@@ -1500,6 +1729,9 @@ const SHELVES_KEY: &str = "shelves";
 const CURRENT_SHELF_KEY: &str = "current_shelf";
 const HISTORY_KEY: &str = "clipboard_shelf";
 const TASKS_KEY: &str = "tasks";
+const ALARMS_KEY: &str = "alarms";
+/// The phone's last battery state, as the phone only says when it changes.
+const PHONE_BATTERY_KEY: &str = "phone_battery";
 
 pub fn shelf_name_input_id() -> cosmic::widget::Id {
     cosmic::widget::Id::new("shelf-name")
@@ -1738,6 +1970,19 @@ fn delayed(delay: Duration, message: Message) -> Task<Message> {
         tokio::time::sleep(delay).await;
         message
     })
+}
+
+fn set_margin<M: 'static>(id: window::Id, top: u32) -> Task<M> {
+    use cosmic::iced::platform_specific::runtime::{self, wayland};
+    cosmic::iced::runtime::task::effect(cosmic::iced::runtime::Action::PlatformSpecific(
+        runtime::Action::Wayland(wayland::Action::LayerSurface(wayland::layer_surface::Action::Margin {
+            id,
+            margin: IcedMargin {
+                top: top as i32,
+                ..Default::default()
+            },
+        })),
+    ))
 }
 
 fn set_input_zone<M: 'static>(id: window::Id, zone: Vec<cosmic::iced::Rectangle>) -> Task<M> {

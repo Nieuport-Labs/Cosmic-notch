@@ -14,7 +14,7 @@ use cosmic::applet::cosmic_panel_config::PanelAnchor;
 use cosmic::iced::{Point, Rectangle, Size};
 
 /// The largest the island may grow to.
-pub const MAX: Size = Size::new(760.0, 540.0);
+pub const MAX: Size = Size::new(880.0, 540.0);
 
 static REDUCED_MOTION: AtomicBool = AtomicBool::new(false);
 

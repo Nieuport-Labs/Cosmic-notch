@@ -71,6 +71,11 @@
     <binary>cosmic-ext-island-applet</binary>
   </provides>
   <releases>
+    <release version="0.3.0" date="2026-11-09">
+      <description>
+        <p>Adds a phone tab through KDE Connect or COSMIC Connect, a timer tab with a stopwatch and alarms, and a settable order of tabs. The island stays in the middle of the panel next to maximized windows, shows album covers from mpv and Chromium, and opens on hover again with newer COSMIC.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-10-24">
       <description>
         <p>Adds Google Calendar events, the weather, a clipboard history, a new home page and lyrics page, a solid background and a mode without animations.</p>
