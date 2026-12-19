@@ -45,7 +45,7 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 [dependencies.libcosmic]
 git = "https://github.com/pop-os/libcosmic"
 default-features = false
-features = ["applet", "dbus-config", "multi-window", "tokio", "wayland", "winit"]
+features = ["applet", "dbus-config", "multi-window", "single-instance", "tokio", "wayland", "winit"]
 
 [profile.release]
 lto = "thin"
